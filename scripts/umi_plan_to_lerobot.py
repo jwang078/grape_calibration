@@ -6,8 +6,13 @@ images): per frame
     observation.state = action = [x, y, z, rx, ry, rz, gripper]  (float32)
 where (x, y, z) is the UMI TCP position (metres, tag/EKF frame, z-up),
 (rx, ry, rz) are INTRINSIC XYZ Euler angles of the TCP orientation (matching
-floating_gripper.urdf's prismatic+revolute joint chain), and gripper is
-0 = open / 1 = closed (both conventions already agree).
+floating_gripper.urdf's prismatic+revolute joint chain), and gripper is the
+CLOSURE FRACTION: 0 = fully open .. 1 = fully closed. UMI's grasper_inverse
+mode (analog since 2026-08-20) and SplatSim use the same convention — the
+value passes through unchanged, and SplatSim's replay maps it to Robotiq
+finger width via open_length = (1 - g) * 0.085 m, so partial closures render
+as partially closed fingers. Binary pruner-mode plans (0/1 only) remain valid
+as the degenerate case. Values are clipped to [0, 1] defensively.
 
 Each episode also gets the `splatsim_robot_config` / `splatsim_object_configs`
 / `splatsim_background_config` metadata fields that SplatSim's
@@ -38,7 +43,9 @@ def episode_states(ep) -> np.ndarray:
     """(N, 7) [x, y, z, rx, ry, rz, gripper] for one plan episode."""
     g = ep['grippers'][0]
     tcp = np.asarray(g['tcp_pose'], dtype=np.float64)        # (N, 6) pos + rotvec
-    width = np.asarray(g['gripper_width'], dtype=np.float64)  # (N,) 1 = closed
+    # Analog closure fraction, 0 = open .. 1 = closed (same convention in
+    # SplatSim). Clip defensively: calibration extrapolation can exceed [0, 1].
+    width = np.clip(np.asarray(g['gripper_width'], dtype=np.float64), 0.0, 1.0)
     eul = Rotation.from_rotvec(tcp[:, 3:6]).as_euler('XYZ')
     # Unwrap each Euler channel over time so the PD-tracked virtual joints
     # never chase a 2*pi jump between consecutive frames.
@@ -86,8 +93,11 @@ def main(plan_path, repo_id, fps, episodes, task, dry_run):
         s = episode_states(plan[i])[::stride]
         all_states[i] = s
         pos_span = s[:, :3].max(axis=0) - s[:, :3].min(axis=0)
+        w = s[:, 6]
+        analog = ((w > 0.05) & (w < 0.95)).mean()
         print(f'  ep {i:2d}: {len(s):4d} frames | pos span {np.round(pos_span, 2)} m | '
-              f'gripper closed {int((s[:, 6] > 0.5).sum())} frames')
+              f'gripper range [{w.min():.2f}, {w.max():.2f}], '
+              f'{analog*100:.0f}% partial closure')
     if dry_run:
         return
 
