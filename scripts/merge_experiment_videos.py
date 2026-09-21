@@ -99,7 +99,7 @@ def process_experiment(exp_dir: Path, args) -> None:
         }
         old = previous.get(tuple(sorted(entry["videos"].items())))
         if old:
-            for k in ("aligned_seeks_s", "aligned_length_s", "split", "output"):
+            for k in ("aligned_seeks_s", "aligned_length_s", "split", "output", "tags", "note"):
                 if k in old:
                     entry[k] = old[k]
         manifest.append(entry)

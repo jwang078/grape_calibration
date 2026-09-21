@@ -43,12 +43,72 @@ from urllib.parse import unquote, urlsplit
 VIEWER_HTML = Path(__file__).resolve().parents[1] / "viewer" / "index.html"
 SCRIPTS = Path(__file__).resolve().parent
 DEFAULT_TASKS = ["grasper", "cutter_rightsideup", "cutter_upsidedown", "walkthrough", "stray"]
+DEFAULT_GROUP_TAGS = ["failed", "info", "cool"]
+GROUP_TAGS_FILE = "group_tags.json"
 UNSYNCED_TASKS = {"walkthrough", "stray"}
+
+
+def group_key(day: str, files: dict, start_iso: str) -> str:
+    """Identity of a capture group that survives relabeling and renumbering:
+    day, member files and the metadata start time (whole seconds, UTC)."""
+    from datetime import datetime
+    t = int(datetime.fromisoformat(start_iso).timestamp())
+    return f"{day}|{','.join(f'{c}={files[c]}' for c in sorted(files))}|{t}"
+
+
+_tags_lock = threading.Lock()
+
+
+def load_group_tags(root: Path) -> dict:
+    p = root / GROUP_TAGS_FILE
+    return json.load(open(p)) if p.exists() else {}
+
+
+def save_group_tags(root: Path, store: dict) -> None:
+    p = root / GROUP_TAGS_FILE
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(store, indent=1, sort_keys=True) + "\n")
+    tmp.replace(p)
+    # flat CSV export next to it
+    import csv as _csv
+    with open(root / "group_tags.csv", "w", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(["day", "start", "task", "group", "tags", "note", "files"])
+        for e in sorted(store.values(), key=lambda e: (e["day"], e["start"])):
+            w.writerow([e["day"], e["start"], e.get("task", ""), e.get("group", ""), " ".join(e["tags"]), e.get("note", ""),
+                        " ".join(f"{c}={n}" for c, n in sorted(e["files"].items()))])
+
+
+def set_group_tags(root: Path, body: dict) -> dict:
+    """Store tags/note for one group and mirror them into its groups.json."""
+    day, files, start = body["day"], body["files"], body["start"]
+    tags = sorted({str(t).strip().lower().replace(" ", "-") for t in body.get("tags", []) if str(t).strip()})
+    note = str(body.get("note", "")).strip()
+    key = group_key(day, files, start)
+    with _tags_lock:
+        store = load_group_tags(root)
+        if tags or note:
+            store[key] = dict(day=day, start=start, files=files, tags=tags, note=note,
+                              task=body.get("task", ""), group=body.get("group", ""))
+        else:
+            store.pop(key, None)
+        save_group_tags(root, store)
+        manifest = root / body.get("task", "") / day / "merged" / "groups.json"
+        if manifest.is_file():
+            data = json.load(open(manifest))
+            for g in data["groups"]:
+                if {c: Path(p).name for c, p in g["videos"].items()} == files and g["start"] == start:
+                    g["tags"], g["note"] = tags, note
+                    if not tags and not note:
+                        g.pop("tags", None), g.pop("note", None)
+            json.dump(data, open(manifest, "w"), indent=2)
+    return dict(ok=True, tags=tags, note=note)
 
 
 def scan_experiments(root: Path) -> list:
     """One entry per <task>/<day> that has a merged/groups.json."""
     exps = []
+    store = load_group_tags(root)
     for manifest in sorted(root.glob("*/*/merged/groups.json")):
         day_dir = manifest.parent.parent
         task, day = day_dir.parent.name, day_dir.name
@@ -72,10 +132,13 @@ def scan_experiments(root: Path) -> list:
                 videos[cam] = dict(url="/files/" + rel.replace(os.sep, "/"), file=Path(p).name,
                                    seek=seeks.get(cam, 0.0),
                                    proxy=f"/files/proxies/{day}/{cam}/{proxy.name}" if proxy.exists() else None)
+            files = {c: v["file"] for c, v in videos.items()}
+            tg = store.get(group_key(day, files, g["start"]), {})
             groups.append(dict(
                 id=g["group"], start=g["start"], length=g.get("aligned_length_s", g["length_s"]),
                 aligned="aligned_seeks_s" in g, videos=videos,
                 note=next((notes[k] for k in (f"{c}/{v['file']}" for c, v in videos.items()) if k in notes), ""),
+                tags=tg.get("tags", []), user_note=tg.get("note", ""),
             ))
         exps.append(dict(task=task, day=day, offsets=data.get("clock_offsets_s", {}), groups=groups))
     return exps
@@ -189,6 +252,12 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/group_tags":
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
+            try:
+                return self._send_json(set_group_tags(self.root, body))
+            except Exception as e:
+                return self._send_json(dict(ok=False, error=f"{type(e).__name__}: {e}"), HTTPStatus.INTERNAL_SERVER_ERROR)
         if path != "/api/relabel":
             return self.send_error(HTTPStatus.NOT_FOUND)
         if self.config is None:
@@ -225,8 +294,10 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/":
             return self._send_bytes(VIEWER_HTML.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/experiments":
+            store = load_group_tags(self.root)
+            tag_names = list(DEFAULT_GROUP_TAGS) + sorted({t for e in store.values() for t in e["tags"]} - set(DEFAULT_GROUP_TAGS))
             payload = dict(experiments=scan_experiments(self.root), tasks=known_tasks(self.root, self.config),
-                           editable=self.config is not None)
+                           editable=self.config is not None, tag_names=tag_names)
             return self._send_bytes(json.dumps(payload).encode(), "application/json")
         if path == "/api/detections":
             from urllib.parse import parse_qs

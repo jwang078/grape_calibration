@@ -35,6 +35,16 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0}
 #top label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2);margin-left:auto}
 #top select{font:inherit;padding:2px 6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:4px}
 #status{font-size:13px;color:var(--ok)}#status.err{color:var(--warn)}
+#tagbar{padding:6px 16px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:13px}
+#tagbar[hidden]{display:none}
+.tagchip{font:inherit;padding:2px 10px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink2);cursor:pointer}
+.tagchip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.tagchip.on[data-tag="failed"]{background:var(--warn);border-color:var(--warn)}
+.tagchip.on[data-tag="cool"]{background:var(--ok);border-color:var(--ok)}
+#note{flex:1;min-width:200px;font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+#tagbar .k{color:var(--ink3);font-size:12px}
+.grp .tg{font-size:10px;letter-spacing:.02em;color:var(--ink3)}
+.grp .tg b{font-weight:600}.grp .tg .failed{color:var(--warn)}.grp .tg .cool{color:var(--ok)}.grp .tg .info{color:var(--acc)}
 #grid{flex:1;min-height:0;padding:12px 16px;display:grid;gap:10px;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));grid-template-rows:repeat(var(--rows,2),minmax(0,1fr))}
 #grid.empty{display:block;overflow:auto}
 .cell{background:#000;border-radius:4px;overflow:hidden;position:relative;min-height:0;min-width:0}
@@ -67,7 +77,8 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
 </aside>
 <main>
   <div id="top"><h2 id="title">Pick a group</h2><span class="meta" id="meta"></span><label id="tasklabel" hidden>task <select id="task"></select></label><span id="status"></span></div>
-  <div id="grid" class="empty"><div id="empty">Groups are listed by task and day on the left. Choosing one loads each camera's recording, seeked to the audio-aligned offset, and plays them locked together. <br><br>"proxy" plays the small H.264 copies (fast, any browser); "original" plays the 2.7K HEVC files, which only Safari decodes reliably. <span style="color:var(--warn)">~</span> marks groups with metadata-only (±1 s) alignment.</div></div>
+  <div id="tagbar" hidden><span class="k">tags</span><span id="chips"></span><button class="tagchip" id="addtag" title="add a new tag name">+ tag</button><input id="note" placeholder="note for this group (Enter to save)"><span class="k">1/2/3 toggle first tags</span></div>
+<div id="grid" class="empty"><div id="empty">Groups are listed by task and day on the left. Choosing one loads each camera's recording, seeked to the audio-aligned offset, and plays them locked together. <br><br>"proxy" plays the small H.264 copies (fast, any browser); "original" plays the 2.7K HEVC files, which only Safari decodes reliably. <span style="color:var(--warn)">~</span> marks groups with metadata-only (±1 s) alignment.</div></div>
   <div id="bar">
     <button id="play" disabled>Play</button>
     <button id="back" title="step back one frame (,)">−1f</button>
@@ -87,12 +98,12 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
 const $ = id => document.getElementById(id);
 const fmtT = iso => { const d = new Date(iso); return d.toLocaleTimeString('en-US', {hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'}); };
 let FRAME = 1 / 30;  // proxies are 30 fps; originals 59.94
-let EXPS = [], TASKS = [], EDITABLE = false, flat = [], cur = -1, anchor = -1, multi = [], videos = [], master = null, raf = 0, playing = false, ready = 0;
+let EXPS = [], TASKS = [], EDITABLE = false, TAG_NAMES = [], flat = [], cur = -1, anchor = -1, multi = [], videos = [], master = null, raf = 0, playing = false, ready = 0;
 
 // ---------- sidebar ----------
 async function load(goto) {
   const data = await (await fetch('/api/experiments')).json();
-  EXPS = data.experiments; TASKS = data.tasks; EDITABLE = data.editable;
+  EXPS = data.experiments; TASKS = data.tasks; EDITABLE = data.editable; TAG_NAMES = data.tag_names || [];
   flat = [];
   for (const e of EXPS) for (const g of e.groups) flat.push({...g, task: e.task, day: e.day});
   render();
@@ -118,6 +129,40 @@ function selectRange(i) {
   $('meta').textContent = 'choose a task in the dropdown to relabel all selected groups; click a group without shift to clear';
 }
 function clearMulti() { multi = []; document.querySelectorAll('.grp.multi').forEach(e => e.classList.remove('multi')); }
+// ---------- group tags (failed / info / cool / …) ----------
+function renderTagBar() {
+  const g = flat[cur]; if (!g) { $('tagbar').hidden = true; return; }
+  $('tagbar').hidden = false;
+  const chips = $('chips'); chips.innerHTML = '';
+  const names = [...new Set([...TAG_NAMES, ...(g.tags || [])])];
+  for (const t of names) {
+    const b = document.createElement('button'); b.className = 'tagchip' + ((g.tags || []).includes(t) ? ' on' : ''); b.dataset.tag = t; b.textContent = t;
+    b.onclick = () => toggleTag(t);
+    chips.appendChild(b);
+  }
+  $('note').value = g.user_note || '';
+}
+async function saveTags(g) {
+  const files = Object.fromEntries(Object.entries(g.videos).map(([c, v]) => [c, v.file]));
+  const r = await fetch('/api/group_tags', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({day: g.day, files, start: g.start, task: g.task, group: g.id, tags: g.tags || [], note: g.user_note || ''})});
+  const res = await r.json();
+  if (!res.ok) { const st = $('status'); st.className = 'err'; st.textContent = 'saving tags failed: ' + res.error; return; }
+  g.tags = res.tags; g.user_note = res.note;
+  for (const t of g.tags) if (!TAG_NAMES.includes(t)) TAG_NAMES.push(t);
+  renderTagBar();
+  const el = document.querySelector(`.grp[data-i="${cur}"]`);
+  if (el) { const tg = g.tags.map(t => `<b class="${t}">${t}</b>`).join(' '); let sp = el.querySelector('.tg'); if (!sp) { sp = document.createElement('span'); sp.className = 'tg'; el.children[1].appendChild(document.createTextNode(' ')); el.children[1].appendChild(sp); } sp.innerHTML = tg; }
+}
+function toggleTag(t) {
+  const g = flat[cur]; if (!g) return;
+  g.tags = (g.tags || []).includes(t) ? g.tags.filter(x => x !== t) : [...(g.tags || []), t];
+  saveTags(g);
+}
+$('addtag').onclick = () => { const t = (prompt('New tag name:') || '').trim().toLowerCase().replace(/\s+/g, '-'); if (t) { if (!TAG_NAMES.includes(t)) TAG_NAMES.push(t); toggleTag(t); } };
+$('note').addEventListener('change', () => { const g = flat[cur]; if (!g) return; g.user_note = $('note').value.trim(); saveTags(g); });
+$('note').addEventListener('keydown', e => { if (e.key === 'Enter') { e.target.blur(); } e.stopPropagation(); });
+
 function fillTaskSelect(current) {
   const sel = $('task'); sel.innerHTML = '';
   for (const t of TASKS) { const o = document.createElement('option'); o.value = t; o.textContent = t.replace(/_/g, ' '); sel.appendChild(o); }
@@ -160,7 +205,7 @@ function render() {
   const tree = $('tree'); tree.innerHTML = '';
   const byTask = {};
   flat.forEach((g, i) => {
-    const hay = `${g.task} ${g.day} ${g.start} ${Object.values(g.videos).map(v => v.file).join(' ')} ${Object.keys(g.videos).join('')}`.toLowerCase();
+    const hay = `${g.task} ${g.day} ${g.start} ${Object.values(g.videos).map(v => v.file).join(' ')} ${Object.keys(g.videos).join('')} ${(g.tags || []).map(t => '#' + t).join(' ')} ${g.user_note || ''}`.toLowerCase();
     if (q && !hay.includes(q)) return;
     ((byTask[g.task] = byTask[g.task] || {})[g.day] = byTask[g.task][g.day] || []).push(i);
   });
@@ -176,7 +221,8 @@ function render() {
         const el = document.createElement('div');
         el.className = 'grp' + (g.aligned ? '' : ' unaligned') + (Object.values(g.videos).every(v => v.proxy) ? '' : ' noproxy') + (i === cur ? ' sel' : '');
         el.dataset.i = i;
-        el.innerHTML = `<span class="id">${String(g.id).padStart(3, '0')}</span><span><span class="t">${fmtT(g.start)}</span> <span class="cams">${Object.keys(g.videos).join('')}</span></span><span class="len">${g.length.toFixed(1)}s</span>`;
+        const tg = (g.tags || []).map(t => `<b class="${t}">${t}</b>`).join(' ');
+        el.innerHTML = `<span class="id">${String(g.id).padStart(3, '0')}</span><span><span class="t">${fmtT(g.start)}</span> <span class="cams">${Object.keys(g.videos).join('')}</span>${tg ? ' <span class="tg">' + tg + '</span>' : ''}</span><span class="len">${g.length.toFixed(1)}s</span>`;
         el.onclick = ev => { if (ev.shiftKey && cur >= 0) selectRange(i); else select(i); };
         dd.appendChild(el);
       }
@@ -199,6 +245,7 @@ function select(i) {
   const el = document.querySelector(`.grp[data-i="${i}"]`); if (el) { el.classList.add('sel'); el.scrollIntoView({block: 'nearest'}); }
   $('title').textContent = `${g.task.replace(/_/g, ' ')} · ${g.day} · group ${String(g.id).padStart(3, '0')}`;
   if (EDITABLE) fillTaskSelect(g.task);
+  renderTagBar();
   $('meta').textContent = `${g.start.replace('T', ' ').slice(0, 19)} · ${g.length.toFixed(2)} s common window · ${g.aligned ? 'audio-aligned' : 'metadata alignment only (±1 s)'}${g.note ? ' · ' + g.note : ''}`;
   const grid = $('grid'); grid.innerHTML = ''; grid.classList.remove('empty');
   const n = Object.keys(g.videos).length;
@@ -332,8 +379,9 @@ $('speed').onchange = applySpeed;
 $('source').onchange = () => { const t = tNow(); if (cur >= 0) { select(cur); } };
 $('audio').onchange = applyAudio;
 document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+  if (e.target.tagName === 'INPUT' && (e.target.type === 'text' || !e.target.type)) return;
   const k = e.key;
+  if (k >= '1' && k <= '3' && cur >= 0 && TAG_NAMES[+k - 1]) { toggleTag(TAG_NAMES[+k - 1]); return; }
   if (k === ' ') { e.preventDefault(); if (!$('play').disabled) (playing ? stop() : play()); }
   else if (k === 'ArrowLeft') { stop(); seekAll(tNow() - 0.5); }
   else if (k === 'ArrowRight') { stop(); seekAll(tNow() + 0.5); }

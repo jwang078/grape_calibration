@@ -57,6 +57,7 @@ organized/
   <task>/<day>/split/<camera>/*.MP4      per-capture slices of spanning recordings (split stage)
   proxies/<day>/<camera>/*.mp4           640 px H.264 copies for the viewer (proxies stage)
   <raw camera folder>/aruco_stats/       tag stats + detections.csv (tags stage), next to the originals
+  group_tags.json · group_tags.csv        tags/notes set per group in the viewer
   index.csv · sessions.json · gps_summary.csv · gps_samples.csv · sessions.html
 ```
 
@@ -152,4 +153,8 @@ Notes:
   reproducible and show up in the viewer right away. Shift-click selects a range of
   groups; relabeling a range writes one `<day>/<session>/<start>..<end>` time-range
   override instead of per-file ones. A recording that ran through several captures moves
-  as a whole file (the page warns).
+  as a whole file (the page warns). Groups can also be tagged (`failed`, `info`, `cool`,
+  or any new name; several per group) with a free-text note: stored in
+  `organized/group_tags.json` (+ `group_tags.csv`), keyed by day + member files + start so
+  they survive relabeling, and mirrored into the group's `groups.json` entry. Keys 1/2/3
+  toggle the first three tags; the sidebar filter matches `#tag` and note text.
