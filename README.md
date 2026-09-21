@@ -149,5 +149,7 @@ Notes:
   Started with `--config` (the pipeline's `viewer` stage does this), the task dropdown
   relabels the current group: per-file overrides go into the config's `labels`, the tree
   is rebuilt and both task/day folders are regrouped + realigned — so corrections are
-  reproducible and show up in the viewer right away. A recording that ran through several
-  captures moves as a whole file (the page warns).
+  reproducible and show up in the viewer right away. Shift-click selects a range of
+  groups; relabeling a range writes one `<day>/<session>/<start>..<end>` time-range
+  override instead of per-file ones. A recording that ran through several captures moves
+  as a whole file (the page warns).

@@ -46,7 +46,20 @@
     "day2/S1/D": "grasper",
     "day2/S3": "walkthrough",
     "day3/S1": "cutter_rightsideup",
-    "day3/S2": "walkthrough"
+    "day3/S2": "walkthrough",
+    "day1/S9/E/GX010304.MP4": "cutter_upsidedown",
+    "day1/S9/G/GX010152.MP4": "cutter_upsidedown",
+    "day1/S9/C/GX019994.MP4": "cutter_upsidedown",
+    "day1/S9/E/GX010305.MP4": "cutter_upsidedown",
+    "day1/S9/G/GX010153.MP4": "cutter_upsidedown",
+    "day1/S9/C/GX019996.MP4": "cutter_upsidedown",
+    "day1/S9/E/GX010307.MP4": "cutter_upsidedown",
+    "day1/S9/G/GX010155.MP4": "cutter_upsidedown",
+    "day1/S9/C/GX019995.MP4": "cutter_upsidedown",
+    "day1/S9/E/GX010306.MP4": "cutter_upsidedown",
+    "day1/S9/G/GX010154.MP4": "cutter_upsidedown",
+    "day1/S9/2026-09-10T23:35:03Z..2026-09-10T23:58:09Z": "cutter_upsidedown",
+    "day3/S1/2026-09-12T15:47:24Z..2026-09-12T16:21:17Z": "cutter_upsidedown"
   },
   "notes": {
     "day1/S6": "grasper task; static cutter camera E upside down",

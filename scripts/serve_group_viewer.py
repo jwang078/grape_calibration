@@ -92,27 +92,44 @@ def known_tasks(root: Path, config: Path | None) -> list:
 _relabel_lock = threading.Lock()
 
 
-def relabel(root: Path, config: Path, task: str, day: str, files: dict, new_task: str) -> dict:
-    """Move one capture group (files = {camera: filename}) to `new_task`:
-    per-file label overrides in the config, rebuild the tree, regroup +
+def relabel(root: Path, config: Path, task: str, day: str, groups: list, new_task: str) -> dict:
+    """Move capture groups (each {camera: filename}) to `new_task`. One group
+    -> per-file overrides; several -> one time-range override spanning their
+    clips (their corrected UTC starts). Then rebuild the tree and regroup +
     realign the affected task/day folders. Returns a log of what ran."""
     log = io.StringIO()
     sessions = json.load(open(root / "sessions.json"))
-    session_of = {(c["day"], c["camera"], c["file"]): c["session"] for s in sessions for c in s["clips"]}
+    clip_info = {(c["day"], c["camera"], c["file"]): c for s in sessions for c in s["clips"]}
     cfg = json.load(open(config))
     labels = cfg.setdefault("labels", {})
-    for cam, name in files.items():
-        sid = session_of.get((day, cam, name))
-        if sid is None:
-            raise ValueError(f"{day}/{cam}/{name} is not in sessions.json")
-        key = f"{day}/{sid}/{cam}/{name}"
-        inherited = labels.get(f"{day}/{sid}/{cam}", labels.get(f"{day}/{sid}"))
-        if inherited == new_task:  # the session/camera override already says so
-            labels.pop(key, None)
-            print(f"label {key}: back to session label {new_task}", file=log)
-        else:
-            labels[key] = new_task
-            print(f"label {key} -> {new_task}", file=log)
+    members = []
+    for files in groups:
+        for cam, name in files.items():
+            c = clip_info.get((day, cam, name))
+            if c is None:
+                raise ValueError(f"{day}/{cam}/{name} is not in sessions.json")
+            members.append(c)
+    sids = sorted({c["session"] for c in members})
+    if len(groups) == 1 or len(sids) != 1:
+        for c in members:
+            key = f"{day}/{c['session']}/{c['camera']}/{c['file']}"
+            inherited = labels.get(f"{day}/{c['session']}/{c['camera']}", labels.get(f"{day}/{c['session']}"))
+            if inherited == new_task:  # the session/camera override already says so
+                labels.pop(key, None)
+                print(f"label {key}: back to session label {new_task}", file=log)
+            else:
+                labels[key] = new_task
+                print(f"label {key} -> {new_task}", file=log)
+    else:
+        starts = sorted(c["utc_start"] for c in members)
+        a = starts[0].replace(" ", "T") + "Z"
+        b = starts[-1].replace(" ", "T") + "Z"
+        key = f"{day}/{sids[0]}/{a}..{b}"
+        # drop per-file overrides inside the range so the range rules them
+        for c in members:
+            labels.pop(f"{day}/{c['session']}/{c['camera']}/{c['file']}", None)
+        labels[key] = new_task
+        print(f"label {key} -> {new_task}  ({len(groups)} groups, {len(members)} clips)", file=log)
     tmp = config.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, indent=2) + "\n")
     tmp.replace(config)
@@ -182,7 +199,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not _relabel_lock.acquire(blocking=False):
             return self._send_json(dict(ok=False, error="another relabel is still running"), HTTPStatus.CONFLICT)
         try:
-            res = relabel(self.root, self.config, body["task"], body["day"], body["files"], new_task)
+            groups = body.get("groups") or [body["files"]]
+            res = relabel(self.root, self.config, body["task"], body["day"], groups, new_task)
         except Exception as e:  # report to the page rather than dropping the connection
             res = dict(ok=False, error=f"{type(e).__name__}: {e}")
         finally:

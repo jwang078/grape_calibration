@@ -23,6 +23,7 @@ details.day>summary{padding-left:26px;font-weight:400}
 .count{color:var(--ink3);font-size:12px}
 .grp{display:grid;grid-template-columns:44px 1fr auto;gap:0 8px;padding:3px 14px 3px 38px;cursor:pointer;font-size:12.5px;align-items:baseline;border-left:3px solid transparent}
 .grp:hover{background:var(--sel)}.grp.sel{background:var(--sel);border-left-color:var(--acc)}
+.grp.multi{background:var(--sel);border-left-color:var(--warn)}
 .grp .id{font-weight:500}.grp .t{color:var(--ink2)}.grp .cams{color:var(--ink3);font-size:11px;letter-spacing:.08em}
 .grp .len{color:var(--ink3);font-variant-numeric:tabular-nums}
 .grp.unaligned .id::after{content:" ~";color:var(--warn)}
@@ -79,14 +80,14 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
     <label><input type="checkbox" id="tight" checked> tight sync</label>
     <label><input type="checkbox" id="tags" checked> ArUco tags <span id="tagcount" class="mono"></span></label>
     <label>source <select id="source"><option value="proxy">proxy (640p, any browser)</option><option value="orig">original (2.7K HEVC)</option></select></label>
-    <span id="hint"><kbd>space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> 0.5 s · <kbd>,</kbd>/<kbd>.</kbd> frame · <kbd>j</kbd>/<kbd>k</kbd> previous/next group · <kbd>[</kbd>/<kbd>]</kbd> previous/next day</span>
+    <span id="hint"><kbd>space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> 0.5 s · <kbd>,</kbd>/<kbd>.</kbd> frame · <kbd>j</kbd>/<kbd>k</kbd> previous/next group · <kbd>[</kbd>/<kbd>]</kbd> previous/next day · <kbd>shift</kbd>-click a group to select a range for relabeling</span>
   </div>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const fmtT = iso => { const d = new Date(iso); return d.toLocaleTimeString('en-US', {hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'}); };
 let FRAME = 1 / 30;  // proxies are 30 fps; originals 59.94
-let EXPS = [], TASKS = [], EDITABLE = false, flat = [], cur = -1, videos = [], master = null, raf = 0, playing = false, ready = 0;
+let EXPS = [], TASKS = [], EDITABLE = false, flat = [], cur = -1, anchor = -1, multi = [], videos = [], master = null, raf = 0, playing = false, ready = 0;
 
 // ---------- sidebar ----------
 async function load(goto) {
@@ -104,6 +105,19 @@ async function load(goto) {
   const h = location.hash.match(/^#(\w+)\/(\w+)\/(\d+)$/);
   if (h) { const i = flat.findIndex(g => g.task === h[1] && g.day === h[2] && g.id === +h[3]); if (i >= 0) select(i); }
 }
+function selectRange(i) {
+  // Extend a multi-selection from the anchor (the last plainly selected group) to i, same task/day only.
+  const a = anchor >= 0 ? anchor : cur;
+  const lo = Math.min(a, i), hi = Math.max(a, i);
+  multi = [];
+  for (let k = lo; k <= hi; k++) if (flat[k].task === flat[a].task && flat[k].day === flat[a].day) multi.push(k);
+  document.querySelectorAll('.grp.multi').forEach(e => e.classList.remove('multi'));
+  for (const k of multi) document.querySelector(`.grp[data-i="${k}"]`)?.classList.add('multi');
+  const g = flat[a], ids = multi.map(k => flat[k].id);
+  $('title').textContent = `${g.task.replace(/_/g, ' ')} · ${g.day} · groups ${String(ids[0]).padStart(3, '0')}–${String(ids[ids.length - 1]).padStart(3, '0')} (${multi.length} selected)`;
+  $('meta').textContent = 'choose a task in the dropdown to relabel all selected groups; click a group without shift to clear';
+}
+function clearMulti() { multi = []; document.querySelectorAll('.grp.multi').forEach(e => e.classList.remove('multi')); }
 function fillTaskSelect(current) {
   const sel = $('task'); sel.innerHTML = '';
   for (const t of TASKS) { const o = document.createElement('option'); o.value = t; o.textContent = t.replace(/_/g, ' '); sel.appendChild(o); }
@@ -115,19 +129,27 @@ $('task').addEventListener('change', async () => {
   let t = $('task').value;
   if (t === '__new__') { t = (prompt('New task label (folder name, e.g. cutter_sideways):') || '').trim().replace(/\s+/g, '_'); if (!t) { fillTaskSelect(g.task); return; } }
   if (t === g.task) return;
-  const files = Object.fromEntries(Object.entries(g.videos).map(([c, v]) => [c, v.file]));
-  const shared = Object.entries(files).filter(([c, f]) => flat.some(o => o !== g && o.task === g.task && o.day === g.day && o.videos[c] && o.videos[c].file === f)).map(([c, f]) => `${c}/${f}`);
-  const msg = `Move group ${String(g.id).padStart(3, '0')} (${g.day}) from "${g.task}" to "${t}"?\n\nFiles: ${Object.entries(files).map(([c, f]) => c + '/' + f).join(', ')}` +
-    (shared.length ? `\n\nWARNING: ${shared.join(', ')} also belong(s) to other groups (a recording that ran through several captures); the whole file moves with it.` : '') +
-    `\n\nThis writes per-file overrides to the config, rebuilds organized/ and regroups both task folders (10–60 s).`;
+  const sel = multi.length ? multi : [cur];
+  const groupsFiles = sel.map(k => Object.fromEntries(Object.entries(flat[k].videos).map(([c, v]) => [c, v.file])));
+  const files = groupsFiles[0];
+  const inSel = new Set(sel);
+  const shared = [];
+  for (const k of sel) for (const [c, v] of Object.entries(flat[k].videos))
+    if (flat.some((o, j) => !inSel.has(j) && o.task === g.task && o.day === g.day && o.videos[c] && o.videos[c].file === v.file)) shared.push(`${c}/${v.file}`);
+  const ids = sel.map(k => String(flat[k].id).padStart(3, '0'));
+  const what = sel.length === 1 ? `group ${ids[0]}` : `${sel.length} groups (${ids[0]}–${ids[ids.length - 1]})`;
+  const msg = `Move ${what} (${g.day}) from "${g.task}" to "${t}"?` +
+    (sel.length === 1 ? `\n\nFiles: ${Object.entries(files).map(([c, f]) => c + '/' + f).join(', ')}` : `\n\nWritten as one time-range override covering these captures.`) +
+    (shared.length ? `\n\nWARNING: ${[...new Set(shared)].join(', ')} also belong(s) to groups outside the selection (a recording that ran through several captures); the whole file moves with it.` : '') +
+    `\n\nThis updates the config, rebuilds organized/ and regroups both task folders (10–60 s).`;
   if (!confirm(msg)) { fillTaskSelect(g.task); return; }
   stop();
   const st = $('status'); st.className = ''; st.textContent = 'relabeling… (rebuilding tree, regrouping)'; $('task').disabled = true;
   try {
-    const r = await fetch('/api/relabel', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({task: g.task, day: g.day, files, new_task: t})});
+    const r = await fetch('/api/relabel', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({task: g.task, day: g.day, groups: groupsFiles, new_task: t})});
     const res = await r.json();
     if (!res.ok) throw new Error(res.error || 'failed');
-    st.textContent = 'moved → ' + t;
+    st.textContent = `moved ${sel.length} group(s) → ${t}`;
     await load({task: t, day: g.day, files});
     if (!flat[cur] || flat[cur].task !== t) st.textContent = `moved → ${t} (not listed: ${t} is not a synced task)`;
   } catch (e) { st.className = 'err'; st.textContent = 'relabel failed: ' + e.message; fillTaskSelect(g.task); }
@@ -155,7 +177,7 @@ function render() {
         el.className = 'grp' + (g.aligned ? '' : ' unaligned') + (Object.values(g.videos).every(v => v.proxy) ? '' : ' noproxy') + (i === cur ? ' sel' : '');
         el.dataset.i = i;
         el.innerHTML = `<span class="id">${String(g.id).padStart(3, '0')}</span><span><span class="t">${fmtT(g.start)}</span> <span class="cams">${Object.keys(g.videos).join('')}</span></span><span class="len">${g.length.toFixed(1)}s</span>`;
-        el.onclick = () => select(i);
+        el.onclick = ev => { if (ev.shiftKey && cur >= 0) selectRange(i); else select(i); };
         dd.appendChild(el);
       }
       dt.appendChild(dd);
@@ -169,7 +191,8 @@ $('filter').addEventListener('input', render);
 function select(i) {
   if (i < 0 || i >= flat.length) return;
   stop();
-  cur = i;
+  clearMulti();
+  cur = i; anchor = i;
   const g = flat[i];
   location.hash = `#${g.task}/${g.day}/${g.id}`;
   document.querySelectorAll('.grp.sel').forEach(e => e.classList.remove('sel'));

@@ -28,9 +28,11 @@ config's "root", else the config file's folder; "out" likewise):
       "day2": {"cameras": {...}}
     },
     "clock_offsets": {"day3": {"G": -25200}},     # manual overrides (s, added to that camera)
-    "labels": {                                   # overrides, by session or session/camera
+    "labels": {                                   # overrides, by session, camera, time range or file
       "day1/S3": "cutter_upsidedown",
-      "day2/S1/D": "grasper"
+      "day2/S1/D": "grasper",
+      "day1/S9/2026-09-10T23:35:12Z..2026-09-11T00:05:40Z": "cutter_upsidedown",
+      "day1/S9/E/GX010400.MP4": "stray"
     },
     "notes": {"day1/S6": "static cutter camera E upside down"}   # free text, kept in sessions.json/index.csv
   }
@@ -40,7 +42,9 @@ one) longer than `long_video_s` -> "walkthrough"; a session with the grasper
 camera (B) -> "grasper"; otherwise -> "cutter" (add the orientation via a
 label override: cutter_rightsideup / cutter_upsidedown); a session more than
 two days away from the day's main run -> "stray". Label overrides may name a
-session, a session/camera, or a session/camera/file.
+session, a session/camera, a session/<start>..<end> UTC time range (clips whose
+corrected start falls inside it), or a session/camera/file; precedence is
+file > time range > camera > session.
 
 Examples:
   python scripts/organize_sessions.py grapes/organize.json            # report sessions
@@ -51,6 +55,7 @@ Examples:
 import argparse
 import csv
 import json
+import re
 import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -123,6 +128,13 @@ def build_sessions(cfg: dict, data: dict, tol: float) -> list:
     long_s = cfg.get("long_video_s", 600)
     labels = cfg.get("labels", {})
     notes = cfg.get("notes", {})
+    # Time-range overrides: "<day>/<S>/<start>..<end>" with ISO-8601 UTC stamps.
+    ranges = defaultdict(list)
+    for key, label in labels.items():
+        m = re.match(r"^([^/]+)/(S\d+)/(\S+)\.\.(\S+)$", key)
+        if m:
+            a, b = (datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() for t in m.group(3, 4))
+            ranges[f"{m.group(1)}/{m.group(2)}"].append((a, b, label))
     sessions = []
     for day, cams in data.items():
         offsets = day_offsets(day, cams, cfg.get("clock_offsets", {}).get(day, {}), tol,
@@ -180,6 +192,9 @@ def build_sessions(cfg: dict, data: dict, tol: float) -> list:
                     task = cam_labels[cam]
                     if session_label != "stray" and c["recording_s"] > long_s and f"{sid}/{cam}" not in labels:
                         task = "walkthrough"
+                    for a, b, label in ranges.get(sid, []):
+                        if a <= c["start"] <= b:
+                            task = label
                     c["session"] = sid
                     c["task"] = labels.get(f"{sid}/{cam}/{c['name']}", task)
                     c["note"] = notes.get(sid, "")
