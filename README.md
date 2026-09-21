@@ -56,6 +56,7 @@ organized/
   <task>/<day>/merged/groupNNN_*.mp4     merged side-by-side videos (merge stage)
   <task>/<day>/split/<camera>/*.MP4      per-capture slices of spanning recordings (split stage)
   proxies/<day>/<camera>/*.mp4           640 px H.264 copies for the viewer (proxies stage)
+  <raw camera folder>/aruco_stats/       tag stats + detections.csv (tags stage), next to the originals
   index.csv · sessions.json · gps_summary.csv · gps_samples.csv · sessions.html
 ```
 
@@ -102,7 +103,8 @@ from `grape_calibration/config.py`) still works with `merge_experiment_videos.py
 - `scripts/serve_group_viewer.py` + `viewer/index.html` — local sync viewer
 - `viewer/templates/` — HTML templates for the overview pages
 - `scripts/check_for_tags.py` — scan folders of videos for ArUco tags; writes
-  `aruco_stats/` (JSON + plots + `report.html`) into each folder
+  `aruco_stats/` (JSON + plots + `report.html`) into each folder; `--detections` adds
+  `detections.csv` (per sampled frame: tag id + normalized corners) that the viewer overlays
 - `scripts/collect_data.py` — record Intel RealSense D455 streams into a session folder
 - `scripts/umi_plan_to_lerobot.py`, `scripts/visualize_eef_positions.py` — UMI plan tooling
 
@@ -124,6 +126,7 @@ python scripts/organize_sessions.py configs/grapes_field_2026-09.json --root /pa
 python scripts/organize_sessions.py configs/grapes_field_2026-09.json --root /path/grapes --build  # symlink tree
 python scripts/extract_gps.py /path/grapes/organized
 python scripts/make_proxies.py /path/grapes/organized --hwaccel --workers 3
+python scripts/check_for_tags.py "/path/day 1/data from gopro B" ... --no-recursive --detections --hwaccel
 python scripts/make_pages.py sessions /path/grapes/organized --timezone America/Los_Angeles
 python scripts/make_pages.py timeline "/path/day 1"
 python scripts/serve_group_viewer.py /path/grapes/organized
@@ -141,4 +144,5 @@ Notes:
   such as `h264_videotoolbox` (`--bitrate` applies). Expect ~1 MB/s of output at the
   default 720 px panel height.
 - The sync viewer plays the proxies by default (works in Firefox/Chrome/Safari); the
-  "original" source plays the 2.7K HEVC files, which only Safari decodes reliably.
+  "original" source plays the 2.7K HEVC files, which only Safari decodes reliably. With
+  `detections.csv` present it draws the ArUco corners (10 samples/s) on each camera.

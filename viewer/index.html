@@ -34,6 +34,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0}
 #grid{flex:1;overflow:auto;padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:12px;align-content:start}
 .cell{background:#000;border-radius:4px;overflow:hidden;position:relative;aspect-ratio:4/3}
 .cell video{width:100%;height:100%;display:block;object-fit:contain;background:#000}
+.cell canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .cell .lab{position:absolute;left:8px;top:6px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;font-size:13px;font-weight:500}
 .cell .drift{position:absolute;right:8px;top:6px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;font-size:12px;font-variant-numeric:tabular-nums}
 .cell .drift.bad{color:#ffb38a}
@@ -72,6 +73,7 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
     <label><input type="checkbox" id="loop" checked> loop</label>
     <label>audio <select id="audio"></select></label>
     <label><input type="checkbox" id="tight" checked> tight sync</label>
+    <label><input type="checkbox" id="tags" checked> ArUco tags <span id="tagcount" class="mono"></span></label>
     <label>source <select id="source"><option value="proxy">proxy (640p, any browser)</option><option value="orig">original (2.7K HEVC)</option></select></label>
     <span id="hint"><kbd>space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> 0.5 s · <kbd>,</kbd>/<kbd>.</kbd> frame · <kbd>j</kbd>/<kbd>k</kbd> previous/next group · <kbd>[</kbd>/<kbd>]</kbd> previous/next day</span>
   </div>
@@ -143,18 +145,21 @@ function select(i) {
     const cell = document.createElement('div'); cell.className = 'cell';
     const src = useProxy && v.proxy ? v.proxy : v.url;
     const tag = useProxy ? (v.proxy ? 'proxy' : 'no proxy yet — original') : 'original';
-    cell.innerHTML = `<video preload="auto" playsinline muted></video><span class="lab">${cam} · <span class="mono">${v.file}</span> @ ${v.seek.toFixed(3)} s</span><span class="drift mono"></span><span class="state">loading ${tag}…</span>`;
+    cell.innerHTML = `<video preload="auto" playsinline muted></video><canvas></canvas><span class="lab">${cam} · <span class="mono">${v.file}</span> @ ${v.seek.toFixed(3)} s</span><span class="drift mono"></span><span class="state">loading ${tag}…</span>`;
     const vid = cell.querySelector('video');
     const state = cell.querySelector('.state');
     vid.src = src + '#t=' + v.seek.toFixed(3);
     vid.dataset.seek = v.seek; vid.dataset.cam = cam;
     vid.addEventListener('loadedmetadata', () => { vid.currentTime = v.seek; });
+    vid.addEventListener('seeked', () => drawTags(vid));
     vid.addEventListener('canplay', () => { if (!vid.dataset.ready) { vid.dataset.ready = 1; ready++; state.textContent = `${tag} · ${vid.videoWidth}×${vid.videoHeight}`; if (ready === videos.length) { $('play').disabled = false; $('seek').disabled = false; } } });
     const fail = why => { state.textContent = why; state.style.color = '#ffb38a'; };
     vid.addEventListener('error', () => fail(src === v.proxy ? 'proxy failed to load' : 'cannot decode HEVC here — switch source to proxy (or use Safari)'));
     setTimeout(() => { if (!vid.dataset.ready && !vid.error) fail(src === v.proxy ? 'still loading…' : 'not decoding after 12 s — switch source to proxy (or use Safari)'); }, 12000);
     grid.appendChild(cell);
     videos.push(vid);
+    vid.dets = null;
+    fetch('/api/detections?path=' + encodeURIComponent(v.url)).then(r => r.json()).then(d => { vid.dets = d.dets && d.dets.length ? d : null; vid.dets && (vid.dets.dets.sort((a, b) => a[0] - b[0])); drawTags(vid); updateTagCount(); }).catch(() => {});
     const o = document.createElement('option'); o.value = cam; o.textContent = cam; audioSel.appendChild(o);
   }
   master = videos[0];
@@ -169,11 +174,48 @@ function seekAll(t) {
   for (const v of videos) v.currentTime = seekOf(v) + t;
   updateTime(t);
 }
+// ---------- ArUco overlay ----------
+const TAG_COLORS = ['#ffd23f', '#3fd2ff', '#ff6b6b', '#8cff6b', '#d68cff', '#ffa93f'];
+function updateTagCount() {
+  const n = videos.filter(v => v.dets).length;
+  $('tagcount').textContent = videos.length ? `${n}/${videos.length} cams have detections` : '';
+}
+function drawTags(v) {
+  const cv = v.parentElement.querySelector('canvas');
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  if (!$('tags').checked || !v.dets || !v.videoWidth) return;
+  // object-fit: contain -> the frame's rectangle inside the element
+  const s = Math.min(W / v.videoWidth, H / v.videoHeight);
+  const fw = v.videoWidth * s, fh = v.videoHeight * s, ox = (W - fw) / 2, oy = (H - fh) / 2;
+  const t = v.currentTime, half = v.dets.step / 2 + 0.005;
+  // detections are sorted by time: binary-search the nearest sample
+  const d = v.dets.dets;
+  let lo = 0, hi = d.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (d[m][0] < t - half) lo = m + 1; else hi = m; }
+  ctx.lineWidth = 2; ctx.font = '600 13px ui-monospace, monospace'; ctx.textBaseline = 'bottom';
+  for (let i = lo; i < d.length && d[i][0] <= t + half; i++) {
+    const [ , id, x0, y0, x1, y1, x2, y2, x3, y3] = d[i];
+    const col = TAG_COLORS[id % TAG_COLORS.length];
+    ctx.strokeStyle = col; ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(ox + x0 * fw, oy + y0 * fh); ctx.lineTo(ox + x1 * fw, oy + y1 * fh);
+    ctx.lineTo(ox + x2 * fw, oy + y2 * fh); ctx.lineTo(ox + x3 * fw, oy + y3 * fh); ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(ox + x0 * fw, oy + y0 * fh, 3, 0, 7); ctx.fill();  // first corner marks orientation
+    ctx.fillText(String(id), ox + Math.min(x0, x1, x2, x3) * fw, oy + Math.min(y0, y1, y2, y3) * fh - 2);
+  }
+}
+$('tags').onchange = () => videos.forEach(drawTags);
+window.addEventListener('resize', () => videos.forEach(drawTags));
+
 function updateTime(t) {
   const g = flat[cur];
   $('time').textContent = `${t.toFixed(2)} / ${g.length.toFixed(2)} s`;
   $('seek').value = t;
   for (const v of videos) {
+    drawTags(v);
     const d = (v.currentTime - seekOf(v)) - t;
     const el = v.parentElement.querySelector('.drift');
     el.textContent = (d >= 0 ? '+' : '') + (d * 1000).toFixed(0) + ' ms';

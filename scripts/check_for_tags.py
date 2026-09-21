@@ -72,6 +72,11 @@ Options:
     --serve         Run the local "video opener" so report.html links open videos in QuickTime
     --port          Port for --serve (default 8765)
     --ffmpeg        Path to ffmpeg (default: the one next to this python, else on PATH)
+    --hwaccel       Decode with videotoolbox (macOS); the 2.7K HEVC decode is the bottleneck
+    --detections    Also write aruco_stats/detections.csv: one row per detected marker per
+                    sampled frame (file, t_s, tag_id, normalized corners x0,y0..x3,y3,
+                    side_px), for overlays (the group viewer draws them). Implies
+                    --sample-fps 10 unless given, so timestamps are exact (t = k / fps).
 
 Per-video stats recorded in the JSON:
     frames_sampled, total_frames, duration_s, fps, width, height, sample_interval_s
@@ -87,6 +92,7 @@ Per-folder: dominant_tag, prominent_tags, prominent_tag_stats (per tag: videos_p
             skipped_videos (too long), unreadable_videos.
 """
 import argparse
+import csv
 import json
 import os
 import shutil
@@ -170,12 +176,14 @@ def probe(path):
     return info
 
 
-def iter_frames_ffmpeg(path, info, scale, sample_fps, ffmpeg, threads):
+def iter_frames_ffmpeg(path, info, scale, sample_fps, ffmpeg, threads, hwaccel=False):
     """Yield grayscale frames. sample_fps=None -> keyframes only (fast); else decode all and pick N/s."""
     w = max(2, int(info["width"] * scale)) // 2 * 2
     h = max(2, int(info["height"] * scale)) // 2 * 2
     vf = f"scale={w}:{h}" if sample_fps is None else f"fps={sample_fps},scale={w}:{h}"
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-threads", str(threads)]
+    if hwaccel:
+        cmd += ["-hwaccel", "videotoolbox"]
     if sample_fps is None:
         cmd += ["-skip_frame", "nokey"]
     cmd += ["-i", str(path), "-vsync", "vfr", "-vf", vf, "-pix_fmt", "gray", "-f", "rawvideo", "-"]
@@ -236,12 +244,14 @@ def analyze_video(job):
     detect = get_detector(cfg["dict"], cfg["small_tags"])
 
     if cfg["ffmpeg"]:
-        frames = iter_frames_ffmpeg(path, info, cfg["scale"], cfg["sample_fps"], cfg["ffmpeg"], cfg["threads"])
+        frames = iter_frames_ffmpeg(path, info, cfg["scale"], cfg["sample_fps"], cfg["ffmpeg"], cfg["threads"],
+                                    cfg.get("hwaccel", False))
     else:
         frames = iter_frames_cv2(path, info, cfg["scale"], cfg["sample_fps"])
 
     per_frame = []  # list of {id: (side_px_fullres, cx_norm, cy_norm)}
-    for gray in frames:
+    detections = []  # (t_s, id, x0, y0, ..., x3, y3, side_px) when cfg["detections"]
+    for k, gray in enumerate(frames):
         corners, ids = detect(gray)
         seen = {}
         if ids is not None:
@@ -251,6 +261,10 @@ def analyze_video(job):
                 side = float(np.mean(np.linalg.norm(np.roll(pts, -1, axis=0) - pts, axis=1)))
                 cx, cy = pts.mean(axis=0)
                 seen[int(i)] = (side / cfg["scale"], float(cx / gw), float(cy / gh))
+                if cfg.get("detections") and cfg["sample_fps"]:
+                    detections.append((round(k / cfg["sample_fps"], 3), int(i),
+                                       *(round(float(v), 4) for xy in pts for v in (xy[0] / gw, xy[1] / gh)),
+                                       round(side / cfg["scale"], 1)))
         per_frame.append(seen)
 
     n = len(per_frame)
@@ -300,6 +314,8 @@ def analyze_video(job):
         "tags": tags,
         "analysis_s": round(time.time() - t0, 1),
     }
+    if cfg.get("detections"):
+        stats["_detections"] = detections
     return str(path), info, stats
 
 
@@ -705,6 +721,9 @@ def main():
     ap.add_argument("--serve", action="store_true")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--hwaccel", action="store_true")
+    ap.add_argument("--detections", action="store_true")
+    ap.add_argument("--detections-name", default="detections.csv")
     args = ap.parse_args()
 
     if args.serve:
@@ -755,12 +774,15 @@ def main():
 
     if args.scale is None:
         args.scale = 1.0 if args.small_tags else 0.5
+    if args.detections and args.sample_fps is None:
+        args.sample_fps = 10.0
     get_detector(args.dict, args.small_tags)  # validate dictionary name early
     cpu = os.cpu_count() or 4
     cfg = {
         "dict": args.dict, "scale": args.scale, "sample_fps": args.sample_fps, "small_tags": args.small_tags,
         "threshold": args.threshold, "ffmpeg": ffmpeg, "max_duration": args.max_duration,
         "threads": max(1, cpu // max(1, args.workers)),
+        "hwaccel": args.hwaccel, "detections": args.detections,
     }
     settings = {
         "dict": args.dict, "scale": args.scale, "small_tags": args.small_tags,
@@ -778,7 +800,8 @@ def main():
     print(f"Checking {len(videos)} video(s) in {len(groups)} folder(s)")
 
     detect_sig = (f"{args.dict}|scale={args.scale}|{settings['sampling']}|{settings['decoder']}"
-                  + ("|small-tags" if args.small_tags else ""))
+                  + ("|small-tags" if args.small_tags else "") + ("|detections" if args.detections else ""))
+    DET_HEADER = ["file", "t_s", "tag_id", "x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3", "side_px"]
 
     def cached_entry(cache, v):
         """Return the cached entry for video v if the file and detection settings are unchanged."""
@@ -828,12 +851,22 @@ def main():
                       + (f", {len(removed)} removed from folder: {', '.join(removed)}" if removed else ""), flush=True)
             done += len(results)
 
+            det_rows = {}  # video name -> list of detection rows (kept for cached videos)
+            det_path = folder / args.stats_dir / args.detections_name
+            if args.detections and det_path.is_file():
+                with open(det_path, newline="") as f:
+                    for row in csv.DictReader(f):
+                        if row["file"] in results:
+                            det_rows.setdefault(row["file"], []).append([row[h] for h in DET_HEADER])
+
             futures = {pool.submit(analyze_video, (v, cfg)): v for v in to_run}
             for fut in as_completed(futures):
                 path_s, info, stats = fut.result()
                 path = Path(path_s)
                 name = path.name
                 done += 1
+                if isinstance(stats, dict) and "_detections" in stats:
+                    det_rows[name] = [[name, *d] for d in stats.pop("_detections")]
                 try:
                     st = path.stat()
                     fmeta = {"file_size": st.st_size, "file_mtime": st.st_mtime, "detect_sig": detect_sig}
@@ -850,6 +883,16 @@ def main():
                 entry = classify({**info, **stats, **fmeta}, args)
                 results[name] = entry
                 print(f"[{done:4d}/{len(videos)}] {name:<20} {describe(entry, args)}", flush=True)
+
+            if args.detections and not args.no_json:
+                det_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(det_path, "w", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow(DET_HEADER)
+                    for name in sorted(det_rows):
+                        w.writerows(det_rows[name])
+                print(f"      wrote {det_path} ({sum(len(r) for r in det_rows.values())} detections, "
+                      f"{args.sample_fps:g} samples/s)", flush=True)
 
             # ---- folder summary
             readable = {k: v for k, v in results.items() if v["status"] not in ("UNREADABLE", "SKIPPED")}

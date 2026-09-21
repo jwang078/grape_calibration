@@ -12,6 +12,8 @@ Stages, in order:
             real time with hardware decode; ~1 MB/s of output)
   split     cut recordings that span several captures into per-capture files
   proxies   small H.264 copies of every clip so the viewer plays in any browser
+  tags      ArUco detection on every raw camera folder (check_for_tags.py
+            --detections): per-frame corners the viewer overlays on the video
   pages     build sessions.html (all days + GPS map) and a timeline.html per
             task/day
   viewer    start the local sync viewer on organized/
@@ -33,7 +35,7 @@ import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
-STAGES = ["organize", "gps", "align", "merge", "split", "proxies", "pages", "viewer"]
+STAGES = ["organize", "gps", "align", "merge", "split", "proxies", "tags", "pages", "viewer"]
 SYNCED_TASKS_EXCLUDE = {"walkthrough", "stray"}  # not time-synced captures
 
 
@@ -57,7 +59,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config")
     ap.add_argument("--root", help="data root (overrides the config's)")
-    ap.add_argument("--stages", nargs="+", choices=STAGES, default=["organize", "gps", "align", "proxies", "pages"])
+    ap.add_argument("--stages", nargs="+", choices=STAGES, default=["organize", "gps", "align", "proxies", "tags", "pages"])
     ap.add_argument("--tasks", nargs="+", help="restrict align/merge/split/pages to these tasks")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--codec", default="libx264", help="merge encoder (libx264, h264_videotoolbox, ...)")
@@ -109,6 +111,10 @@ def main():
     if "proxies" in stages:
         run([py, SCRIPTS / "make_proxies.py", org, "--workers", args.workers] + (["--hwaccel"] if args.hwaccel else [])
             + (["--tasks"] + args.tasks if args.tasks else []) + ow)
+    if "tags" in stages:
+        cam_dirs = [root / rel for d in cfg["days"].values() for rel in d["cameras"].values()]
+        run([py, SCRIPTS / "check_for_tags.py", *cam_dirs, "--no-recursive", "--detections",
+             "--workers", args.workers] + (["--hwaccel"] if args.hwaccel else []) + (["--force"] if args.overwrite else []))
     if "pages" in stages:
         tz = ["--timezone", args.timezone] if args.timezone else []
         run([py, SCRIPTS / "make_pages.py", "sessions", org] + tz)

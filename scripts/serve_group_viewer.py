@@ -16,7 +16,9 @@ Safari (and sometimes Chrome) can decode.
 """
 
 import argparse
+import csv
 import json
+import threading
 import mimetypes
 import os
 import re
@@ -65,6 +67,33 @@ def scan_experiments(root: Path) -> list:
     return exps
 
 
+_det_cache: dict = {}
+_det_lock = threading.Lock()
+
+
+def detections_for(video: Path) -> dict:
+    """ArUco detections for one clip from its folder's aruco_stats/detections.csv
+    (written by check_for_tags.py --detections). Symlinks are resolved so the
+    organized tree finds the raw folder's stats. {} when there are none."""
+    real = video.resolve()
+    det_path = real.parent / "aruco_stats" / "detections.csv"
+    if not det_path.is_file():
+        return {}
+    with _det_lock:
+        entry = _det_cache.get(det_path)
+        if entry is None or entry["mtime"] != det_path.stat().st_mtime:
+            by_file: dict = {}
+            with open(det_path, newline="") as f:
+                for r in csv.DictReader(f):
+                    by_file.setdefault(r["file"], []).append(
+                        [float(r["t_s"]), int(r["tag_id"])] + [float(r[k]) for k in ("x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3")])
+            ts = sorted({d[0] for rows in by_file.values() for d in rows})
+            step = min((b - a for a, b in zip(ts, ts[1:]) if b > a), default=0.1)
+            entry = dict(mtime=det_path.stat().st_mtime, by_file=by_file, step=round(step, 4))
+            _det_cache[det_path] = entry
+    return dict(step=entry["step"], dets=entry["by_file"].get(real.name, []))
+
+
 class Handler(SimpleHTTPRequestHandler):
     root: Path = Path(".")
 
@@ -78,6 +107,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._send_bytes(VIEWER_HTML.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/experiments":
             return self._send_bytes(json.dumps(scan_experiments(self.root)).encode(), "application/json")
+        if path == "/api/detections":
+            from urllib.parse import parse_qs
+            q = parse_qs(urlsplit(self.path).query)
+            rel = unquote(q.get("path", [""])[0])
+            if not rel.startswith("/files/"):
+                return self.send_error(HTTPStatus.BAD_REQUEST)
+            target = self.root / rel[len("/files/"):]
+            return self._send_bytes(json.dumps(detections_for(target)).encode(), "application/json")
         if path.startswith("/files/"):
             target = (self.root / path[len("/files/"):]).resolve()
             if not str(target).startswith(str(self.root.resolve())) and not target.exists():
