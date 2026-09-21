@@ -1,0 +1,57 @@
+{
+  "_comment": "Grape field recordings, 2026-09-10..12. Camera paths are relative to the data root (pass --root or set \"root\"). B = grasper cam, E = cutter cam (no GPS), G = ground/side tripod cam (HERO13, 120 fps), C = head-mount (days 1-2) / side cam (day 3), D = harvester chest cam. B, C, D store Pacific local time as UTC (+7 h); E, G are true UTC (GPS-verified).",
+  "root": "/Users/himty/Desktop/Serious_Stuff/CMU/Year 4/grapes",
+  "out": "organized",
+  "session_gap_s": 900,
+  "long_video_s": 600,
+  "reference_cameras": [
+    "E",
+    "G"
+  ],
+  "days": {
+    "day1": {
+      "cameras": {
+        "B": "day 1/data from gopro B",
+        "C": "day 1/data from gopro C",
+        "E": "day 1/data from gopro E",
+        "G": "day 1/data from gopro G"
+      }
+    },
+    "day2": {
+      "cameras": {
+        "B": "day 2/uploaded/B",
+        "C": "day 2/uploaded/C",
+        "D": "day 2/uploaded/D",
+        "E": "day 2/uploaded/E",
+        "G": "day 2/uploaded/G"
+      }
+    },
+    "day3": {
+      "cameras": {
+        "C": "day 3/uploaded/C",
+        "E": "day 3/uploaded/E",
+        "G": "day 3/uploaded/G"
+      }
+    }
+  },
+  "clock_offsets": {
+    "day3": {
+      "G": 0
+    }
+  },
+  "labels": {
+    "day1/S7": "cutter_upsidedown",
+    "day1/S8": "cutter_upsidedown",
+    "day1/S9": "cutter_rightsideup",
+    "day2/S1/D": "grasper",
+    "day2/S3": "walkthrough",
+    "day3/S1": "cutter_rightsideup",
+    "day3/S2": "walkthrough"
+  },
+  "notes": {
+    "day1/S6": "grasper task; static cutter camera E upside down",
+    "day2/S1": "grasper task; static cutter camera E upside down",
+    "day2/S2": "grasper task; static cutter camera E right side up",
+    "day2/S3": "walking through the rows with B, C and E"
+  }
+}

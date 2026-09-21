@@ -1,0 +1,94 @@
+</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const TZ = D.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+const LANES = D.cameras;
+const camClass = Object.fromEntries(LANES.map((c, i) => [c, 'c' + (i % 5)]));
+document.getElementById('h1').textContent = D.title || 'Capture timeline';
+document.title = D.title || 'Capture timeline';
+document.getElementById('camlegend').innerHTML = LANES.map(c => `<span><i style="background:var(--cam-${LANES.indexOf(c) % 5})"></i>${c}</span>`).join(' ');
+const fmt = (t, s) => new Date(t*1000).toLocaleTimeString('en-US', {timeZone: TZ, hour12: false, hour: '2-digit', minute: '2-digit', second: s ? '2-digit' : undefined});
+const merged = D.groups.filter(g => g.status === 'merged');
+const withB = merged.filter(g => g.cams.includes('B')).length;
+const spanning = D.clips.filter(c => c.ngroups >= 2);
+document.getElementById('stats').innerHTML = [
+  [D.clips.length, 'clips on the day'],
+  [merged.length, 'capture groups'],
+  [withB, 'with all three cameras'],
+  [merged.length - withB, 'E + G only'],
+  [spanning.length, 'clips spanning ≥2 groups'],
+  [D.thumbs.length, 'rendered'],
+].map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
+
+// Sessions: split at gaps > 30 min. Strips of 10 min, 2 px per second.
+const clips = D.clips.slice().sort((a, b) => a.start - b.start);
+const sessions = [];
+for (const c of clips) {
+  const s = sessions[sessions.length - 1];
+  if (!s || c.start - s.end > 1800) sessions.push({start: c.start, end: c.start + c.dur, clips: [c]});
+  else { s.clips.push(c); s.end = Math.max(s.end, c.start + c.dur); }
+}
+const STRIP = 600, PX = 2, LH = 16, TOP = 14, LEFT = 22, W = LEFT + STRIP * PX + 6, H = TOP + LANES.length * LH + 8;
+const tl = document.getElementById('timeline');
+const tip = document.getElementById('tip');
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+sessions.forEach((s, si) => {
+  const div = document.createElement('div'); div.className = 'session';
+  const n = s.clips.length, cams = LANES.map(l => `${l} ${s.clips.filter(c => c.cam === l).length}`);
+  div.innerHTML = `<h3>Session ${si + 1} · ${fmt(s.start)}–${fmt(s.end)} · ${n} clips (${cams.join(', ')})</h3>`;
+  const t0 = Math.floor(s.start / 60) * 60;
+  for (let ts = t0; ts < s.end; ts += STRIP) {
+    const te = ts + STRIP;
+    const x = t => LEFT + (t - ts) * PX;
+    let svg = `<svg class="strip" viewBox="0 0 ${W} ${H}" role="img" aria-label="clips from ${fmt(ts)} to ${fmt(te)}">`;
+    for (let m = 0; m <= STRIP; m += 60) svg += `<line class="grid" x1="${x(ts + m)}" y1="${TOP - 2}" x2="${x(ts + m)}" y2="${H - 6}"/><text x="${x(ts + m) + 2}" y="8">${fmt(ts + m)}</text>`;
+    LANES.forEach((l, i) => svg += `<text class="lane" x="4" y="${TOP + i * LH + 11}">${l}</text>`);
+    for (const g of D.groups) {
+      const ge = g.start + Math.max(g.length, 1.5);
+      if (ge < ts || g.start > te) continue;
+      const un = g.status !== 'merged';
+      svg += `<rect class="grp${un ? ' un' : ''}" x="${x(Math.max(g.start, ts))}" y="${TOP}" width="${(Math.min(ge, te) - Math.max(g.start, ts)) * PX}" height="${LANES.length * LH - 2}" rx="1.5" data-g="${g.id}"/>`;
+    }
+    for (const c of s.clips) {
+      const ce = c.start + c.dur;
+      if (ce < ts || c.start > te) continue;
+      const i = LANES.indexOf(c.cam), x0 = x(Math.max(c.start, ts)), w = (Math.min(ce, te) - Math.max(c.start, ts)) * PX;
+      svg += `<rect class="clip ${camClass[c.cam]}${c.ngroups >= 2 ? ' span' : ''}" x="${x0}" y="${TOP + i * LH + 3}" width="${Math.max(w, 1.5)}" height="${LH - 7}" rx="1.5" data-c="${c.cam}/${c.name}"/>`;
+      if (c.ngroups >= 2 && c.start >= ts) svg += `<text class="n" x="${x0 + w + 2}" y="${TOP + i * LH + 10}">×${c.ngroups}</text>`;
+    }
+    svg += '</svg>';
+    div.insertAdjacentHTML('beforeend', svg);
+  }
+  tl.appendChild(div);
+});
+const clipByKey = Object.fromEntries(D.clips.map(c => [c.cam + '/' + c.name, c]));
+const groupById = Object.fromEntries(D.groups.map(g => [g.id, g]));
+const pad3 = n => String(n).padStart(3, '0');
+function show(html, e) { tip.innerHTML = html; tip.style.display = 'block'; move(e); }
+function move(e) { const r = tip.getBoundingClientRect(); tip.style.left = Math.min(e.clientX + 14, innerWidth - r.width - 8) + 'px'; tip.style.top = (e.clientY + 16 + r.height > innerHeight ? e.clientY - r.height - 10 : e.clientY + 16) + 'px'; }
+tl.addEventListener('mousemove', e => {
+  const t = e.target;
+  if (t.dataset.c) {
+    const c = clipByKey[t.dataset.c];
+    const gs = D.groups.filter(g => g.status === 'merged' && g.members[c.cam] === c.name);
+    show(`<b>${esc(t.dataset.c)}</b><br>${fmt(c.start, true)} · ${c.dur.toFixed(1)} s · ${c.fps} fps<br>` +
+      (gs.length ? gs.map(g => `group ${pad3(g.id)} @ ${g.seeks[c.cam].toFixed(0)} s → ${g.length.toFixed(1)} s`).join('<br>') : 'no matching capture'), e);
+  } else if (t.dataset.g) {
+    const g = groupById[t.dataset.g];
+    show(`<b>group ${pad3(g.id)}</b> · ${fmt(g.start, true)} · ${g.length.toFixed(1)} s<br>` +
+      Object.entries(g.members).map(([c, n]) => `${c}: ${esc(n)}${g.seeks[c] > 0.5 ? ' @ ' + g.seeks[c].toFixed(1) + ' s' : ''}`).join('<br>') +
+      (g.status !== 'merged' ? '<br>single camera — skipped' : g.rendered ? '<br>rendered — click to view' : ''), e);
+  } else tip.style.display = 'none';
+});
+tl.addEventListener('mouseleave', () => tip.style.display = 'none');
+tl.addEventListener('click', e => { const g = e.target.dataset.g; if (g && groupById[g].rendered) document.getElementById('th' + g)?.scrollIntoView({behavior: 'smooth', block: 'center'}); });
+
+// Contact sheet
+const sheet = document.getElementById('sheet');
+document.getElementById('sheetnote').textContent = `Middle frame of each merged video (${D.thumbs.length} of ${merged.length} groups rendered).`;
+for (const t of D.thumbs) {
+  const g = groupById[t.id];
+  sheet.insertAdjacentHTML('beforeend', `<figure id="th${t.id}"><img src="data:image/jpeg;base64,${t.b64}" alt="merged group ${pad3(t.id)}" loading="lazy"><figcaption><strong>group ${pad3(t.id)}</strong> · ${fmt(g.start, true)} · ${g.length.toFixed(1)} s<div class="cams">` +
+    Object.entries(g.members).map(([c, n]) => `<span><i style="background:var(--cam-${LANES.indexOf(c) % 5})"></i>${esc(n)}${g.seeks[c] > 0.5 ? ' @ ' + g.seeks[c].toFixed(1) + ' s' : ''}</span>`).join('') + `</div></figcaption></figure>`);
+}
+</script>

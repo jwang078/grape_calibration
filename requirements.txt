@@ -1,0 +1,4 @@
+# Python >= 3.9. System tools: ffmpeg + ffprobe on PATH (an ffmpeg with libx264 for
+# merged renders), and gopro_ros's ROS-free extractor for GPS (see README).
+numpy
+scipy

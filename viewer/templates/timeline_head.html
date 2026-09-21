@@ -1,0 +1,78 @@
+<title>Capture Timeline</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap">
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f6f5f1;--surface:#fcfcfb;--line:#dcdad3;--grid:#ebe9e3;
+  --ink:#141412;--ink-2:#54534e;--ink-3:#8a8880;
+  --cam-0:#2a78d6;--cam-1:#eb6834;--cam-2:#1baf7a;--cam-3:#4a3aa7;--cam-4:#e87ba4;
+  --group:rgba(20,20,18,.07);--group-line:rgba(20,20,18,.28);--span:#141412;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#151614;--surface:#1c1d1b;--line:#33352f;--grid:#262823;
+    --ink:#f2f1ec;--ink-2:#bdbcb3;--ink-3:#807f77;
+    --cam-0:#3987e5;--cam-1:#d95926;--cam-2:#199e70;--cam-3:#9085e9;--cam-4:#d55181;
+    --group:rgba(242,241,236,.08);--group-line:rgba(242,241,236,.3);--span:#f2f1ec;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#151614;--surface:#1c1d1b;--line:#33352f;--grid:#262823;
+  --ink:#f2f1ec;--ink-2:#bdbcb3;--ink-3:#807f77;
+  --cam-0:#3987e5;--cam-1:#d95926;--cam-2:#199e70;--cam-3:#9085e9;--cam-4:#d55181;
+  --group:rgba(242,241,236,.08);--group-line:rgba(242,241,236,.3);--span:#f2f1ec;
+}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif;padding-inline:clamp(16px,4vw,48px);padding-block:32px 64px}
+h1{font:600 30px/1.1 "IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;margin:0 0 6px;text-wrap:balance}
+h2{font:600 20px/1.2 "IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;margin:40px 0 4px}
+.sub{color:var(--ink-2);max-width:68ch;margin:0}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.stats{display:flex;flex-wrap:wrap;gap:8px 28px;margin:20px 0 8px;font-variant-numeric:tabular-nums}
+.stats div{display:flex;flex-direction:column}
+.stats b{font:500 22px/1.1 "IBM Plex Sans Condensed",sans-serif}
+.stats span{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:13px;color:var(--ink-2);margin:12px 0 4px}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:6px}
+.legend .g{background:var(--group);border:1px solid var(--group-line)}
+.legend .s{background:transparent;border:2px solid var(--span)}
+.session{margin-top:22px}
+.session h3{font:500 14px/1.2 "IBM Plex Sans",sans-serif;color:var(--ink-2);margin:0 0 6px;letter-spacing:.02em}
+.strip{display:block;width:100%;height:auto;background:var(--surface);border:1px solid var(--line);border-radius:4px;margin-bottom:6px}
+.strip text{font-family:"IBM Plex Mono",ui-monospace,monospace;fill:var(--ink-3);font-size:9px}
+.strip .lane{fill:var(--ink-3);font-size:10px;font-weight:500}
+.strip .grid{stroke:var(--grid);stroke-width:1}
+.strip .grp{fill:var(--group);stroke:var(--group-line);stroke-width:.75}
+.strip .grp.un{fill:none;stroke-dasharray:2 2}
+.strip .clip{stroke:none;cursor:pointer}
+.strip .clip.c0{fill:var(--cam-0)}.strip .clip.c1{fill:var(--cam-1)}.strip .clip.c2{fill:var(--cam-2)}.strip .clip.c3{fill:var(--cam-3)}.strip .clip.c4{fill:var(--cam-4)}
+.strip .clip.span{stroke:var(--span);stroke-width:1.5}
+.strip .clip:hover{filter:brightness(1.2)}
+.strip .n{font-size:8px;fill:var(--ink-2)}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:8px 10px;border-radius:4px;font-size:12px;line-height:1.4;max-width:300px;z-index:10;display:none}
+#tip b{font-family:"IBM Plex Mono",monospace;font-weight:500}
+.sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:18px;margin-top:14px}
+.sheet figure{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.sheet img{display:block;width:100%;height:auto}
+.sheet figcaption{padding:8px 12px 10px;font-size:13px;color:var(--ink-2)}
+.sheet figcaption strong{color:var(--ink);font-weight:500}
+.sheet .cams{display:inline-flex;gap:8px;margin-top:3px;font-size:12px}
+.sheet .cams i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
+.note{font-size:13px;color:var(--ink-2);max-width:70ch}
+@media (max-width:520px){.sheet{grid-template-columns:1fr}}
+</style>
+<h1 id="h1">Capture timeline</h1>
+<p class="sub">Every GoPro clip of this experiment, placed on the reference camera's clock (per-camera clock offsets applied). Each shaded box is one capture group — the window all its cameras share — and each merged video is exactly that window. Clips with a heavy outline kept rolling through a later "start capture" and feed two or more groups.</p>
+<div class="stats" id="stats"></div>
+<div class="legend"><span id="camlegend"></span>
+  <span><i class="g"></i>capture group (merged window)</span>
+  <span><i class="g" style="border-style:dashed;background:none"></i>single-camera, skipped</span>
+  <span><i class="s"></i>clip spanning ≥2 groups</span>
+</div>
+<div id="timeline"></div>
+<div id="tip"></div>
+<h2>Merged videos rendered so far</h2>
+<p class="note" id="sheetnote"></p>
+<div class="sheet" id="sheet"></div>
+<script id="data" type="application/json">

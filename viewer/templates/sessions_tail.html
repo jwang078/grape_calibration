@@ -1,0 +1,101 @@
+</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+if (D.title) { document.title = D.title; document.getElementById('h1').textContent = D.title; }
+const fmtUTC = t => new Date(t * 1000).toISOString().slice(11, 16);
+const LOCAL_TZ = D.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+const fmtPT = t => new Date(t * 1000).toLocaleTimeString('en-US', {timeZone: LOCAL_TZ, hour12: false, hour: '2-digit', minute: '2-digit'});
+const dateOf = t => new Date(t * 1000).toISOString().slice(0, 10);
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const TASKS = ['grasper', 'cutter', 'walkthrough', 'stray'];
+
+// Stats
+const byDayCount = {}; for (const s of D.sessions) byDayCount[s.day] = 1;
+const main = D.sessions.filter(s => !Object.values(s.labels).every(t => t.length === 1 && t[0] === 'stray'));
+const perTask = {};
+for (const p of D.points) perTask[p.task] = (perTask[p.task] || 0) + 1;
+const nClips = D.sessions.reduce((a, s) => a + s.n, 0);
+document.getElementById('stats').innerHTML = [[Object.keys(byDayCount).length, 'days'], [main.length, 'sessions'], [nClips, 'clips'], [D.points.length, 'clips with a GPS fix'], [D.tracks.length, 'walkthrough tracks']]
+  .map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('');
+
+// Sessions
+const wrap = document.getElementById('sessions');
+const byDay = {};
+for (const s of D.sessions) (byDay[s.day] = byDay[s.day] || []).push(s);
+for (const [day, ss] of Object.entries(byDay)) {
+  const div = document.createElement('div'); div.className = 'day';
+  const mainS = ss.filter(s => !Object.values(s.labels).every(t => t.length === 1 && t[0] === 'stray'));
+  const date = dateOf(mainS[0].start);
+  const offs = Object.entries(mainS[0].offsets).filter(([, o]) => o).map(([c, o]) => `${c} ${o > 0 ? '+' : ''}${Math.round(o / 3600 * 10) / 10} h`).join(', ');
+  div.innerHTML = `<h3>${day} · ${date} · clock offsets vs UTC: ${offs || 'none'}</h3>`;
+  for (const s of ss) {
+    const tasks = [...new Set(Object.values(s.labels).flat())];
+    const cams = Object.entries(s.n_by_cam).map(([c, n]) => `<span class="chip"><span class="mono">${c}</span> ${n}</span>`).join('');
+    const stray = tasks.length === 1 && tasks[0] === 'stray';
+    const mins = Math.round((s.end - s.start) / 60);
+    const labelHtml = Object.entries(s.labels).map(([c, t]) => `<span class="chip">${c}: ${t.map(x => `<span class="task ${x}">${x}</span>`).join(' ')}</span>`).join('');
+    const thumbs = s.thumbs.map(t => `<figure><img src="data:image/jpeg;base64,${t.b64}" alt="${t.cam} ${esc(t.name)}" loading="lazy"><figcaption>${t.cam} · ${esc(t.name)} · ${t.dur}s</figcaption></figure>`).join('');
+    div.insertAdjacentHTML('beforeend', `<div class="sess" id="s-${s.id.replace('/', '-')}">
+      <div class="meta"><b>${s.id}</b>
+        <span class="time">${stray ? dateOf(s.start) + ' ' : ''}${fmtUTC(s.start)}–${fmtUTC(s.end)} UTC · ${fmtPT(s.start)}–${fmtPT(s.end)} local · ${mins} min</span>
+        <div class="chips">${cams}</div>
+        <div class="chips">${labelHtml}</div>${s.note ? `<span>${esc(s.note)}</span>` : ''}</div>
+      <div class="thumbs">${thumbs || '<span style="font-size:12px;color:var(--ink-3)">no preview frames</span>'}</div></div>`);
+  }
+  wrap.appendChild(div);
+}
+
+// Map
+document.getElementById('centroid').textContent = `${D.lat0.toFixed(6)}, ${D.lon0.toFixed(6)}`;
+const svg = document.getElementById('map');
+const tip = document.getElementById('tip');
+const days = [...new Set(D.points.map(p => p.day))].sort();
+const cams = [...new Set(D.points.map(p => p.cam))].sort();
+const ctl = document.getElementById('controls');
+ctl.innerHTML = '<span>Days:</span>' + days.map(d => `<label><input type="checkbox" id="day-${d}" data-day="${d}" checked>${d}</label>`).join('') +
+  '<span style="margin-left:12px">Cameras:</span>' + cams.map(c => `<label><input type="checkbox" id="cam-${c}" data-cam="${c}" checked><span class="mono">${c}</span></label>`).join('') +
+  '<label style="margin-left:12px"><input type="checkbox" id="tracks" checked>walkthrough tracks</label>';
+const W = 1000, H = 720, PAD = 40;
+const allx = D.points.map(p => p.x).concat(D.tracks.flatMap(t => t.pts.map(p => p[0])));
+const ally = D.points.map(p => p.y).concat(D.tracks.flatMap(t => t.pts.map(p => p[1])));
+const q = (a, f) => a.slice().sort((u, v) => u - v)[Math.floor(f * (a.length - 1))];
+// Robust extent: ignore the few outliers so the field fills the frame.
+const x0 = q(allx, 0.005) - 15, x1 = q(allx, 0.995) + 15, y0 = q(ally, 0.005) - 15, y1 = q(ally, 0.995) + 15;
+const sc = Math.min((W - 2 * PAD) / (x1 - x0), (H - 2 * PAD) / (y1 - y0));
+const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+const X = x => W / 2 + (x - cx) * sc, Y = y => H / 2 - (y - cy) * sc;
+function draw() {
+  const onDay = Object.fromEntries(days.map(d => [d, document.getElementById('day-' + d).checked]));
+  const onCam = Object.fromEntries(cams.map(c => [c, document.getElementById('cam-' + c).checked]));
+  const showTracks = document.getElementById('tracks').checked;
+  let out = '';
+  const step = 50;
+  for (let gx = Math.ceil(x0 / step) * step; gx <= x1; gx += step) out += `<line class="grid" x1="${X(gx)}" y1="${PAD}" x2="${X(gx)}" y2="${H - PAD}"/><text x="${X(gx) + 3}" y="${H - PAD + 14}">${gx} m</text>`;
+  for (let gy = Math.ceil(y0 / step) * step; gy <= y1; gy += step) out += `<line class="grid" x1="${PAD}" y1="${Y(gy)}" x2="${W - PAD}" y2="${Y(gy)}"/><text x="${PAD - 4}" y="${Y(gy) - 3}" text-anchor="end">${gy}</text>`;
+  out += `<text x="${W - PAD}" y="${PAD - 10}" text-anchor="end">north ↑ · east →</text>`;
+  if (showTracks) for (const t of D.tracks) {
+    if (!onDay[t.day] || !onCam[t.cam]) continue;
+    const inside = t.pts.filter(p => p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1);
+    if (inside.length > 1) out += `<polyline class="track" points="${inside.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ')}"><title>${t.day} ${t.cam} ${esc(t.file)} walkthrough track</title></polyline>`;
+  }
+  D.points.forEach((p, i) => {
+    if (!onDay[p.day] || !onCam[p.cam]) return;
+    if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) return;
+    out += `<circle class="pt ${p.task}" cx="${X(p.x).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="${p.task === 'cutter_upsidedown' ? 3.5 : 4}" data-i="${i}"/>`;
+  });
+  svg.innerHTML = out;
+}
+draw();
+ctl.addEventListener('change', draw);
+svg.addEventListener('mousemove', e => {
+  const i = e.target.dataset.i;
+  if (i === undefined) { tip.style.display = 'none'; return; }
+  const p = D.points[i];
+  tip.innerHTML = `<b>${p.day} ${p.cam}/${esc(p.file)}</b><br>${p.t} UTC · ${p.dur.toFixed(1)} s · ${p.task} · ${p.sid}<br>${p.x} m E, ${p.y} m N · fix spread ${p.spread} m`;
+  tip.style.display = 'block';
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - r.width - 8) + 'px';
+  tip.style.top = (e.clientY + 16 + r.height > innerHeight ? e.clientY - r.height - 10 : e.clientY + 16) + 'px';
+});
+svg.addEventListener('mouseleave', () => tip.style.display = 'none');
+</script>

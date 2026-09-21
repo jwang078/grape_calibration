@@ -1,0 +1,79 @@
+<title>Grape Field Sessions</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light;
+  --bg:#f6f5f1;--surface:#fcfcfb;--line:#dcdad3;--grid:#ebe9e3;--ink:#141412;--ink-2:#54534e;--ink-3:#8a8880;
+  --grasper:#2a78d6;--cutter:#eb6834;--walkthrough:#1baf7a;--stray:#9a9890;--chip:#ecebe6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+  --bg:#151614;--surface:#1c1d1b;--line:#33352f;--grid:#262823;--ink:#f2f1ec;--ink-2:#bdbcb3;--ink-3:#807f77;
+  --grasper:#3987e5;--cutter:#d95926;--walkthrough:#199e70;--stray:#6f6e67;--chip:#2a2c27}}
+:root[data-theme="dark"]{color-scheme:dark;
+  --bg:#151614;--surface:#1c1d1b;--line:#33352f;--grid:#262823;--ink:#f2f1ec;--ink-2:#bdbcb3;--ink-3:#807f77;
+  --grasper:#3987e5;--cutter:#d95926;--walkthrough:#199e70;--stray:#6f6e67;--chip:#2a2c27}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif;padding-inline:clamp(16px,4vw,48px);padding-block:32px 64px}
+h1{font:600 30px/1.1 "IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;margin:0 0 6px;text-wrap:balance}
+h2{font:600 20px/1.2 "IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;margin:40px 0 6px}
+.sub{color:var(--ink-2);max-width:70ch;margin:0}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.stats{display:flex;flex-wrap:wrap;gap:8px 28px;margin:20px 0 6px;font-variant-numeric:tabular-nums}
+.stats div{display:flex;flex-direction:column}.stats b{font:500 22px/1.1 "IBM Plex Sans Condensed",sans-serif}
+.stats span{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:13px;color:var(--ink-2);margin:10px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:-1px;margin-right:6px}
+.day{margin-top:26px}.day h3{font:500 15px/1.2 "IBM Plex Sans",sans-serif;color:var(--ink-2);margin:0 0 8px;letter-spacing:.02em}
+.sess{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:12px 14px;margin-bottom:10px;display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:12px 20px}
+.sess .meta{font-size:13px;color:var(--ink-2);display:flex;flex-direction:column;gap:5px}
+.sess .meta b{font:500 15px "IBM Plex Sans",sans-serif;color:var(--ink)}
+.sess .time{font-variant-numeric:tabular-nums}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{background:var(--chip);border-radius:3px;padding:1px 7px;font-size:12px;font-variant-numeric:tabular-nums}
+.chip.mono{font-weight:500}
+.task{display:inline-block;padding:2px 9px;border-radius:3px;font-size:12px;font-weight:500;color:#fff;letter-spacing:.02em}
+.task.grasper{background:var(--grasper)}.task.cutter_rightsideup{background:var(--cutter)}.task.cutter_upsidedown{background:transparent;color:var(--cutter);box-shadow:inset 0 0 0 2px var(--cutter)}.task.walkthrough{background:var(--walkthrough)}.task.stray{background:var(--stray)}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;align-content:start}
+.thumbs figure{margin:0;position:relative}.thumbs img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:3px;background:#000}
+.thumbs figcaption{position:absolute;left:4px;top:4px;font:500 11px "IBM Plex Mono",monospace;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}
+.mapwrap{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:10px}
+.controls{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink-2);margin:0 0 8px;align-items:center}
+.controls label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+#map{display:block;width:100%;height:auto}
+#map text{font-family:"IBM Plex Mono",monospace;font-size:10px;fill:var(--ink-3)}
+#map .grid{stroke:var(--grid)}#map .axis{stroke:var(--line)}
+#map .pt{stroke:var(--surface);stroke-width:1;cursor:pointer}#map .pt:hover{stroke:var(--ink);stroke-width:1.5}
+#map .grasper{fill:var(--grasper)}#map .cutter_rightsideup{fill:var(--cutter)}#map .cutter_upsidedown{fill:var(--surface);stroke:var(--cutter);stroke-width:2}#map .walkthrough{fill:var(--walkthrough)}#map .stray{fill:var(--stray)}
+#map .track{fill:none;stroke:var(--walkthrough);stroke-width:1.5;stroke-opacity:.7;stroke-linejoin:round}
+#map .scale{stroke:var(--ink);stroke-width:2}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:8px 10px;border-radius:4px;font-size:12px;line-height:1.4;max-width:320px;z-index:10;display:none}
+#tip b{font-family:"IBM Plex Mono",monospace;font-weight:500}
+.note{font-size:13.5px;color:var(--ink-2);max-width:72ch}
+.note code,.tree{font-family:"IBM Plex Mono",monospace;font-size:12.5px}
+.tree{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:10px 14px;overflow-x:auto;white-space:pre;color:var(--ink-2);margin:8px 0}
+@media (max-width:640px){.sess{grid-template-columns:1fr}}
+</style>
+<h1 id="h1">Field sessions</h1>
+<p class="sub">Every GoPro recording, clustered into sessions on a corrected common clock (per-camera clock offsets from the start-time sequence). Each session is labelled by task — by rule from which cameras recorded, then by the overrides in the organize config; the labels drive the <span class="mono">organized/</span> symlink tree.</p>
+<div class="stats" id="stats"></div>
+<div class="legend">
+  <span><i style="background:var(--grasper)"></i>grasper</span>
+  <span><i style="background:var(--cutter)"></i>cutter, camera right side up</span>
+  <span><i style="background:transparent;box-shadow:inset 0 0 0 2px var(--cutter)"></i>cutter, camera upside down</span>
+  <span><i style="background:var(--walkthrough)"></i>walkthrough — long recordings, not time-synced</span>
+  <span><i style="background:var(--stray)"></i>stray — clips from other days left on a card</span>
+</div>
+<div id="sessions"></div>
+<h2>Where each clip was recorded</h2>
+<p class="note">Median GPS position of every clip that had a 3D fix, in metres east/north of the field centroid at <span class="mono" id="centroid"></span>. Lines are the 1 Hz tracks of the walkthrough recordings, which trace the vine rows. Hover a point for the clip.</p>
+<div class="mapwrap">
+  <div class="controls" id="controls"></div>
+  <svg id="map" viewBox="0 0 1000 720" role="img" aria-label="GPS positions of clips"></svg>
+</div>
+<div id="tip"></div>
+<h2>How the organized tree is laid out</h2>
+<div class="tree">organized/
+  &lt;task&gt;/&lt;day&gt;/&lt;GoPro id&gt;/GX01nnnn.MP4   → symlink to the original file (metadata untouched)
+  &lt;task&gt;/&lt;day&gt;/index.csv                  utc_start, duration, raw creation_time, clock offset, fps, GPS lat/lon/alt per clip
+  index.csv                                 everything in one table
+  sessions.json                             the session clustering behind the labels
+  gps_summary.csv · gps_samples.csv         per-clip GPS summary and the full 10 Hz tracks</div>
+<p class="note">Labels come from <code>organize.json</code> next to the day folders: rule-based by default, overridable per session (<code>"day1/S8": "cutter_upsidedown"</code>), per camera (<code>"day2/S1/D": "grasper"</code>) or per file; <code>notes</code> (e.g. the static cutter camera's orientation during grasper sessions) are carried into <code>index.csv</code>. Re-running <code>organize_sessions.py --build</code> rebuilds the tree in seconds.</p>
+<script id="data" type="application/json">

@@ -1,12 +1,15 @@
 """ffprobe helpers for reading video metadata."""
 
+from __future__ import annotations
+
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from grape_calibration.config import VIDEO_SUFFIXES
+from grape_calibration.config import FFPROBE, VIDEO_SUFFIXES
 
 
 @dataclass
@@ -16,6 +19,7 @@ class VideoInfo:
     width: int
     height: int
     fps: float
+    fps_str: str  # exact rational frame rate, e.g. "60000/1001"
     nb_frames: int
     duration: float  # seconds
     start_time: datetime | None  # container creation_time (camera wall clock)
@@ -25,7 +29,7 @@ class VideoInfo:
 def probe_video(path: Path, camera: str = "") -> VideoInfo:
     out = subprocess.run(
         [
-            "ffprobe",
+            FFPROBE,
             "-v",
             "error",
             "-select_streams",
@@ -59,6 +63,7 @@ def probe_video(path: Path, camera: str = "") -> VideoInfo:
         width=int(s["width"]),
         height=int(s["height"]),
         fps=fps,
+        fps_str=s["r_frame_rate"],
         nb_frames=nb_frames,
         duration=duration,
         start_time=start_time,
@@ -66,11 +71,9 @@ def probe_video(path: Path, camera: str = "") -> VideoInfo:
     )
 
 
-def probe_camera_dir(camera_dir: Path) -> list[VideoInfo]:
+def probe_camera_dir(camera_dir: Path, camera: str | None = None) -> list[VideoInfo]:
     """Probe every source video in one camera folder, sorted by start time."""
-    videos = [
-        probe_video(p, camera=camera_dir.name)
-        for p in sorted(camera_dir.iterdir())
-        if p.suffix.lower() in VIDEO_SUFFIXES
-    ]
+    paths = [p for p in sorted(camera_dir.iterdir()) if p.suffix.lower() in VIDEO_SUFFIXES]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        videos = list(pool.map(lambda p: probe_video(p, camera=camera or camera_dir.name), paths))
     return sorted(videos, key=lambda v: (v.start_time is None, v.start_time))

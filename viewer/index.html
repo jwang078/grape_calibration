@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capture Group Viewer</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f1;--panel:#fcfcfb;--line:#dcdad3;--ink:#141412;--ink2:#54534e;--ink3:#8a8880;--acc:#2a78d6;--warn:#eb6834;--ok:#1baf7a;--sel:#e4edf9}
+@media (prefers-color-scheme:dark){:root{--bg:#151614;--panel:#1c1d1b;--line:#33352f;--ink:#f2f1ec;--ink2:#bdbcb3;--ink3:#807f77;--acc:#3987e5;--warn:#d95926;--ok:#199e70;--sel:#22314a}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,"IBM Plex Sans",system-ui,sans-serif;display:grid;grid-template-columns:300px 1fr;grid-template-rows:100%;overflow:hidden}
+.mono{font-family:ui-monospace,"IBM Plex Mono",Menlo,monospace}
+aside{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+aside header{padding:12px 14px 8px;border-bottom:1px solid var(--line)}
+aside h1{font-size:15px;margin:0 0 6px;font-weight:600}
+aside input{width:100%;padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);font:inherit}
+#tree{overflow-y:auto;flex:1;padding:6px 0 20px}
+details{margin:0}
+summary{cursor:pointer;padding:5px 14px;font-weight:500;color:var(--ink2);list-style:none;display:flex;justify-content:space-between}
+summary::-webkit-details-marker{display:none}
+details.day>summary{padding-left:26px;font-weight:400}
+.count{color:var(--ink3);font-size:12px}
+.grp{display:grid;grid-template-columns:44px 1fr auto;gap:0 8px;padding:3px 14px 3px 38px;cursor:pointer;font-size:12.5px;align-items:baseline;border-left:3px solid transparent}
+.grp:hover{background:var(--sel)}.grp.sel{background:var(--sel);border-left-color:var(--acc)}
+.grp .id{font-weight:500}.grp .t{color:var(--ink2)}.grp .cams{color:var(--ink3);font-size:11px;letter-spacing:.08em}
+.grp .len{color:var(--ink3);font-variant-numeric:tabular-nums}
+.grp.unaligned .id::after{content:" ~";color:var(--warn)}
+.grp.noproxy .len::after{content:" ·";color:var(--ink3)}
+main{display:flex;flex-direction:column;min-height:0;min-width:0}
+#top{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;background:var(--panel)}
+#top h2{font-size:16px;margin:0;font-weight:600}
+#top .meta{color:var(--ink2);font-size:13px}
+#grid{flex:1;overflow:auto;padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:12px;align-content:start}
+.cell{background:#000;border-radius:4px;overflow:hidden;position:relative;aspect-ratio:4/3}
+.cell video{width:100%;height:100%;display:block;object-fit:contain;background:#000}
+.cell .lab{position:absolute;left:8px;top:6px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;font-size:13px;font-weight:500}
+.cell .drift{position:absolute;right:8px;top:6px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;font-size:12px;font-variant-numeric:tabular-nums}
+.cell .drift.bad{color:#ffb38a}
+.cell .state{position:absolute;left:8px;bottom:6px;color:#ddd;font-size:11px;text-shadow:0 0 3px #000}
+#bar{border-top:1px solid var(--line);background:var(--panel);padding:8px 16px 10px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+#bar button{font:inherit;padding:4px 12px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+#bar button:hover{border-color:var(--acc)}
+#play{min-width:74px;font-weight:600}
+#seek{flex:1;min-width:160px}
+#time{font-variant-numeric:tabular-nums;min-width:120px}
+#bar label{display:inline-flex;align-items:center;gap:5px;color:var(--ink2);font-size:13px}
+#bar select{font:inherit;padding:2px 4px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+#hint{color:var(--ink3);font-size:12px;width:100%}
+#empty{padding:40px;color:var(--ink2);max-width:60ch}
+kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:3px;padding:0 4px;background:var(--bg)}
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Capture groups</h1>
+    <input id="filter" placeholder="filter: 2026-09-11, B, GX010030, …" autocomplete="off">
+  </header>
+  <div id="tree"></div>
+</aside>
+<main>
+  <div id="top"><h2 id="title">Pick a group</h2><span class="meta" id="meta"></span></div>
+  <div id="grid"><div id="empty">Groups are listed by task and day on the left. Choosing one loads each camera's recording, seeked to the audio-aligned offset, and plays them locked together. <br><br>"proxy" plays the small H.264 copies (fast, any browser); "original" plays the 2.7K HEVC files, which only Safari decodes reliably. <span style="color:var(--warn)">~</span> marks groups with metadata-only (±1 s) alignment.</div></div>
+  <div id="bar">
+    <button id="play" disabled>Play</button>
+    <button id="back" title="step back one frame (,)">−1f</button>
+    <button id="fwd" title="step forward one frame (.)">+1f</button>
+    <input type="range" id="seek" min="0" max="1" step="0.001" value="0" disabled>
+    <span id="time" class="mono">0.00 / 0.00 s</span>
+    <label>speed <select id="speed"><option>0.1</option><option>0.25</option><option>0.5</option><option selected>1</option></select></label>
+    <label><input type="checkbox" id="loop" checked> loop</label>
+    <label>audio <select id="audio"></select></label>
+    <label><input type="checkbox" id="tight" checked> tight sync</label>
+    <label>source <select id="source"><option value="proxy">proxy (640p, any browser)</option><option value="orig">original (2.7K HEVC)</option></select></label>
+    <span id="hint"><kbd>space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> 0.5 s · <kbd>,</kbd>/<kbd>.</kbd> frame · <kbd>j</kbd>/<kbd>k</kbd> previous/next group · <kbd>[</kbd>/<kbd>]</kbd> previous/next day</span>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const fmtT = iso => { const d = new Date(iso); return d.toLocaleTimeString('en-US', {hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'}); };
+let FRAME = 1 / 30;  // proxies are 30 fps; originals 59.94
+let EXPS = [], flat = [], cur = -1, videos = [], master = null, raf = 0, playing = false, ready = 0;
+
+// ---------- sidebar ----------
+async function load() {
+  EXPS = await (await fetch('/api/experiments')).json();
+  flat = [];
+  for (const e of EXPS) for (const g of e.groups) flat.push({...g, task: e.task, day: e.day});
+  render();
+  const h = location.hash.match(/^#(\w+)\/(\w+)\/(\d+)$/);
+  if (h) { const i = flat.findIndex(g => g.task === h[1] && g.day === h[2] && g.id === +h[3]); if (i >= 0) select(i); }
+}
+function render() {
+  const q = $('filter').value.trim().toLowerCase();
+  const tree = $('tree'); tree.innerHTML = '';
+  const byTask = {};
+  flat.forEach((g, i) => {
+    const hay = `${g.task} ${g.day} ${g.start} ${Object.values(g.videos).map(v => v.file).join(' ')} ${Object.keys(g.videos).join('')}`.toLowerCase();
+    if (q && !hay.includes(q)) return;
+    ((byTask[g.task] = byTask[g.task] || {})[g.day] = byTask[g.task][g.day] || []).push(i);
+  });
+  for (const [task, days] of Object.entries(byTask)) {
+    const dt = document.createElement('details'); dt.open = true; dt.className = 'task';
+    const n = Object.values(days).reduce((a, d) => a + d.length, 0);
+    dt.innerHTML = `<summary><span>${task.replace(/_/g, ' ')}</span><span class="count">${n}</span></summary>`;
+    for (const [day, idx] of Object.entries(days)) {
+      const dd = document.createElement('details'); dd.className = 'day'; dd.open = !!q || Object.keys(byTask).length * Object.keys(days).length <= 6;
+      dd.innerHTML = `<summary><span>${day} · ${flat[idx[0]].start.slice(0, 10)}</span><span class="count">${idx.length}</span></summary>`;
+      for (const i of idx) {
+        const g = flat[i];
+        const el = document.createElement('div');
+        el.className = 'grp' + (g.aligned ? '' : ' unaligned') + (Object.values(g.videos).every(v => v.proxy) ? '' : ' noproxy') + (i === cur ? ' sel' : '');
+        el.dataset.i = i;
+        el.innerHTML = `<span class="id">${String(g.id).padStart(3, '0')}</span><span><span class="t">${fmtT(g.start)}</span> <span class="cams">${Object.keys(g.videos).join('')}</span></span><span class="len">${g.length.toFixed(1)}s</span>`;
+        el.onclick = () => select(i);
+        dd.appendChild(el);
+      }
+      dt.appendChild(dd);
+    }
+    tree.appendChild(dt);
+  }
+}
+$('filter').addEventListener('input', render);
+
+// ---------- player ----------
+function select(i) {
+  if (i < 0 || i >= flat.length) return;
+  stop();
+  cur = i;
+  const g = flat[i];
+  location.hash = `#${g.task}/${g.day}/${g.id}`;
+  document.querySelectorAll('.grp.sel').forEach(e => e.classList.remove('sel'));
+  const el = document.querySelector(`.grp[data-i="${i}"]`); if (el) { el.classList.add('sel'); el.scrollIntoView({block: 'nearest'}); }
+  $('title').textContent = `${g.task.replace(/_/g, ' ')} · ${g.day} · group ${String(g.id).padStart(3, '0')}`;
+  $('meta').textContent = `${g.start.replace('T', ' ').slice(0, 19)} · ${g.length.toFixed(2)} s common window · ${g.aligned ? 'audio-aligned' : 'metadata alignment only (±1 s)'}${g.note ? ' · ' + g.note : ''}`;
+  const grid = $('grid'); grid.innerHTML = '';
+  videos = []; ready = 0;
+  const audioSel = $('audio'); audioSel.innerHTML = '';
+  const useProxy = $('source').value === 'proxy';
+  FRAME = useProxy ? 1 / 30 : 1 / 59.94;
+  for (const [cam, v] of Object.entries(g.videos)) {
+    const cell = document.createElement('div'); cell.className = 'cell';
+    const src = useProxy && v.proxy ? v.proxy : v.url;
+    const tag = useProxy ? (v.proxy ? 'proxy' : 'no proxy yet — original') : 'original';
+    cell.innerHTML = `<video preload="auto" playsinline muted></video><span class="lab">${cam} · <span class="mono">${v.file}</span> @ ${v.seek.toFixed(3)} s</span><span class="drift mono"></span><span class="state">loading ${tag}…</span>`;
+    const vid = cell.querySelector('video');
+    const state = cell.querySelector('.state');
+    vid.src = src + '#t=' + v.seek.toFixed(3);
+    vid.dataset.seek = v.seek; vid.dataset.cam = cam;
+    vid.addEventListener('loadedmetadata', () => { vid.currentTime = v.seek; });
+    vid.addEventListener('canplay', () => { if (!vid.dataset.ready) { vid.dataset.ready = 1; ready++; state.textContent = `${tag} · ${vid.videoWidth}×${vid.videoHeight}`; if (ready === videos.length) { $('play').disabled = false; $('seek').disabled = false; } } });
+    const fail = why => { state.textContent = why; state.style.color = '#ffb38a'; };
+    vid.addEventListener('error', () => fail(src === v.proxy ? 'proxy failed to load' : 'cannot decode HEVC here — switch source to proxy (or use Safari)'));
+    setTimeout(() => { if (!vid.dataset.ready && !vid.error) fail(src === v.proxy ? 'still loading…' : 'not decoding after 12 s — switch source to proxy (or use Safari)'); }, 12000);
+    grid.appendChild(cell);
+    videos.push(vid);
+    const o = document.createElement('option'); o.value = cam; o.textContent = cam; audioSel.appendChild(o);
+  }
+  master = videos[0];
+  $('play').disabled = true; $('seek').disabled = true; $('play').textContent = 'Play';
+  $('seek').max = g.length; $('seek').value = 0;
+  applyAudio(); applySpeed(); updateTime(0);
+}
+const seekOf = v => +v.dataset.seek;
+const tNow = () => master ? master.currentTime - seekOf(master) : 0;
+function seekAll(t) {
+  const g = flat[cur]; t = Math.max(0, Math.min(g.length, t));
+  for (const v of videos) v.currentTime = seekOf(v) + t;
+  updateTime(t);
+}
+function updateTime(t) {
+  const g = flat[cur];
+  $('time').textContent = `${t.toFixed(2)} / ${g.length.toFixed(2)} s`;
+  $('seek').value = t;
+  for (const v of videos) {
+    const d = (v.currentTime - seekOf(v)) - t;
+    const el = v.parentElement.querySelector('.drift');
+    el.textContent = (d >= 0 ? '+' : '') + (d * 1000).toFixed(0) + ' ms';
+    el.classList.toggle('bad', Math.abs(d) > 0.05);
+  }
+}
+async function play() {
+  if (!master || playing) return;
+  const g = flat[cur];
+  if (tNow() >= g.length - 0.02) seekAll(0);
+  playing = true; $('play').textContent = 'Pause';
+  await Promise.all(videos.map(v => v.play().catch(() => {})));
+  tick();
+}
+function stop() {
+  playing = false; cancelAnimationFrame(raf);
+  for (const v of videos) v.pause();
+  $('play').textContent = 'Play';
+  if (master) { const t = tNow(); for (const v of videos) if (v !== master) v.currentTime = seekOf(v) + t; updateTime(t); }
+}
+function tick() {
+  if (!playing) return;
+  const g = flat[cur]; const t = tNow();
+  if (t >= g.length) { if ($('loop').checked) { seekAll(0); } else { stop(); return; } }
+  else if ($('tight').checked) {
+    // Keep every follower within 50 ms of the master; a hard re-seek is the
+    // only reliable correction across browsers for HEVC streams.
+    for (const v of videos) {
+      if (v === master) continue;
+      const d = (v.currentTime - seekOf(v)) - t;
+      if (Math.abs(d) > 0.05 && !v.seeking) v.currentTime = seekOf(v) + t + 0.01;
+    }
+  }
+  updateTime(t);
+  raf = requestAnimationFrame(tick);
+}
+function applyAudio() { const cam = $('audio').value; for (const v of videos) v.muted = v.dataset.cam !== cam; }
+function applySpeed() { const r = +$('speed').value; for (const v of videos) v.playbackRate = r; }
+$('play').onclick = () => playing ? stop() : play();
+$('seek').oninput = e => { if (playing) stop(); seekAll(+e.target.value); };
+$('back').onclick = () => { stop(); seekAll(tNow() - FRAME); };
+$('fwd').onclick = () => { stop(); seekAll(tNow() + FRAME); };
+$('speed').onchange = applySpeed;
+$('source').onchange = () => { const t = tNow(); if (cur >= 0) { select(cur); } };
+$('audio').onchange = applyAudio;
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+  const k = e.key;
+  if (k === ' ') { e.preventDefault(); if (!$('play').disabled) (playing ? stop() : play()); }
+  else if (k === 'ArrowLeft') { stop(); seekAll(tNow() - 0.5); }
+  else if (k === 'ArrowRight') { stop(); seekAll(tNow() + 0.5); }
+  else if (k === ',') { stop(); seekAll(tNow() - FRAME); }
+  else if (k === '.') { stop(); seekAll(tNow() + FRAME); }
+  else if (k === 'j') select(cur - 1);
+  else if (k === 'k') select(cur + 1);
+  else if (k === '[' || k === ']') {
+    const g = flat[cur]; if (!g) return;
+    const dir = k === ']' ? 1 : -1;
+    let i = cur;
+    while (i >= 0 && i < flat.length && flat[i].task === g.task && flat[i].day === g.day) i += dir;
+    if (dir < 0) { const key = i >= 0 ? flat[i].task + flat[i].day : null; while (i > 0 && flat[i - 1].task + flat[i - 1].day === key) i--; }
+    select(i);
+  }
+});
+load();
+</script>
+</body>
+</html>
