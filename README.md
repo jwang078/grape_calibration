@@ -146,7 +146,9 @@ Notes:
   default 720 px panel height.
 - The sync viewer plays the proxies by default (works in Firefox/Chrome/Safari); the
   "original" source plays the 2.7K HEVC files, which only Safari decodes reliably. With
-  `detections.csv` present it draws the ArUco corners (10 samples/s) on each camera.
+  `detections.csv` present it draws the ArUco corners on each camera (10 samples/s; 30/s
+  for cameras listed in the config's `dense_tag_cameras`, where tags are small and motion
+  blur causes brief misses — the overlay holds the nearest detection within 70 ms, dashed).
   Started with `--config` (the pipeline's `viewer` stage does this), the task dropdown
   relabels the current group: per-file overrides go into the config's `labels`, the tree
   is rebuilt and both task/day folders are regrouped + realigned — so corrections are

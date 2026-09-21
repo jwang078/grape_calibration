@@ -112,9 +112,15 @@ def main():
         run([py, SCRIPTS / "make_proxies.py", org, "--workers", args.workers] + (["--hwaccel"] if args.hwaccel else [])
             + (["--tasks"] + args.tasks if args.tasks else []) + ow)
     if "tags" in stages:
-        cam_dirs = [root / rel for d in cfg["days"].values() for rel in d["cameras"].values()]
-        run([py, SCRIPTS / "check_for_tags.py", *cam_dirs, "--no-recursive", "--detections", "--small-tags",
-             "--workers", args.workers] + (["--hwaccel"] if args.hwaccel else []) + (["--force"] if args.overwrite else []))
+        # Cameras that see the tags small (tripod views) are sampled denser so
+        # brief motion-blur misses have good neighbours; the rest at 10/s.
+        dense = set(cfg.get("dense_tag_cameras", []))
+        cam_dirs = [(cam, root / rel) for d in cfg["days"].values() for cam, rel in d["cameras"].items()]
+        for fps, dirs in ((30, [p for c, p in cam_dirs if c in dense]), (10, [p for c, p in cam_dirs if c not in dense])):
+            if dirs:
+                run([py, SCRIPTS / "check_for_tags.py", *dirs, "--no-recursive", "--detections", "--small-tags",
+                     "--sample-fps", fps, "--workers", args.workers]
+                    + (["--hwaccel"] if args.hwaccel else []) + (["--force"] if args.overwrite else []))
     if "pages" in stages:
         tz = ["--timezone", args.timezone] if args.timezone else []
         run([py, SCRIPTS / "make_pages.py", "sessions", org] + tz)

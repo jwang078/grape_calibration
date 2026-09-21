@@ -8,6 +8,9 @@
     "E",
     "G"
   ],
+  "dense_tag_cameras": [
+    "G"
+  ],
   "days": {
     "day1": {
       "cameras": {
