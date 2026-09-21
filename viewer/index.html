@@ -264,15 +264,18 @@ function drawTags(v) {
   while (lo < hi) { const m = (lo + hi) >> 1; if (d[m][0] < t - half) lo = m + 1; else hi = m; }
   ctx.lineWidth = 2; ctx.font = '600 13px ui-monospace, monospace'; ctx.textBaseline = 'bottom';
   for (let i = lo; i < d.length && d[i][0] <= t + half; i++) {
-    const [ , id, x0, y0, x1, y1, x2, y2, x3, y3] = d[i];
+    const [ , id, x0, y0, x1, y1, x2, y2, x3, y3, stable] = d[i];
     const col = TAG_COLORS[id % TAG_COLORS.length];
     ctx.strokeStyle = col; ctx.fillStyle = col;
+    ctx.globalAlpha = stable === 0 ? 0.35 : 1;  // one-off detections drawn faint
+    ctx.setLineDash(stable === 0 ? [4, 3] : []);
     ctx.beginPath();
     ctx.moveTo(ox + x0 * fw, oy + y0 * fh); ctx.lineTo(ox + x1 * fw, oy + y1 * fh);
     ctx.lineTo(ox + x2 * fw, oy + y2 * fh); ctx.lineTo(ox + x3 * fw, oy + y3 * fh); ctx.closePath(); ctx.stroke();
     ctx.beginPath(); ctx.arc(ox + x0 * fw, oy + y0 * fh, 3, 0, 7); ctx.fill();  // first corner marks orientation
     ctx.fillText(String(id), ox + Math.min(x0, x1, x2, x3) * fw, oy + Math.min(y0, y1, y2, y3) * fh - 2);
   }
+  ctx.globalAlpha = 1; ctx.setLineDash([]);
 }
 $('tags').onchange = () => videos.forEach(drawTags);
 window.addEventListener('resize', () => videos.forEach(drawTags));

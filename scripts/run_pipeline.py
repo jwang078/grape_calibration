@@ -113,7 +113,7 @@ def main():
             + (["--tasks"] + args.tasks if args.tasks else []) + ow)
     if "tags" in stages:
         cam_dirs = [root / rel for d in cfg["days"].values() for rel in d["cameras"].values()]
-        run([py, SCRIPTS / "check_for_tags.py", *cam_dirs, "--no-recursive", "--detections",
+        run([py, SCRIPTS / "check_for_tags.py", *cam_dirs, "--no-recursive", "--detections", "--small-tags",
              "--workers", args.workers] + (["--hwaccel"] if args.hwaccel else []) + (["--force"] if args.overwrite else []))
     if "pages" in stages:
         tz = ["--timezone", args.timezone] if args.timezone else []

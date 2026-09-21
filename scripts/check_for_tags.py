@@ -75,8 +75,11 @@ Options:
     --hwaccel       Decode with videotoolbox (macOS); the 2.7K HEVC decode is the bottleneck
     --detections    Also write aruco_stats/detections.csv: one row per detected marker per
                     sampled frame (file, t_s, tag_id, normalized corners x0,y0..x3,y3,
-                    side_px), for overlays (the group viewer draws them). Implies
-                    --sample-fps 10 unless given, so timestamps are exact (t = k / fps).
+                    side_px, stable = also seen in an adjacent sample), for overlays (the
+                    group viewer draws them). Implies --sample-fps 10 unless given, so
+                    timestamps are exact (t = k / fps). Tags that are small in the frame
+                    (< ~50 px at 2.7K, e.g. a tag cube seen from a tripod) need
+                    --small-tags: full resolution + tuned thresholds finds ~5x more.
 
 Per-video stats recorded in the JSON:
     frames_sampled, total_frames, duration_s, fps, width, height, sample_interval_s
@@ -315,7 +318,14 @@ def analyze_video(job):
         "analysis_s": round(time.time() - t0, 1),
     }
     if cfg.get("detections"):
-        stats["_detections"] = detections
+        # stable = the same id was also seen in the previous or next sample
+        # (one-off detections in foliage are usually false positives).
+        ids_at = [set(f) for f in per_frame]
+        stats["_detections"] = [
+            d + (int((k > 0 and d[1] in ids_at[k - 1]) or (k + 1 < n and d[1] in ids_at[k + 1])),)
+            for d in detections
+            for k in (int(round(d[0] * cfg["sample_fps"])),)
+        ]
     return str(path), info, stats
 
 
@@ -801,7 +811,7 @@ def main():
 
     detect_sig = (f"{args.dict}|scale={args.scale}|{settings['sampling']}|{settings['decoder']}"
                   + ("|small-tags" if args.small_tags else "") + ("|detections" if args.detections else ""))
-    DET_HEADER = ["file", "t_s", "tag_id", "x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3", "side_px"]
+    DET_HEADER = ["file", "t_s", "tag_id", "x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3", "side_px", "stable"]
 
     def cached_entry(cache, v):
         """Return the cached entry for video v if the file and detection settings are unchanged."""
