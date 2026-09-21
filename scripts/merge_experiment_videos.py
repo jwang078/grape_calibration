@@ -213,7 +213,8 @@ def main():
     ap.add_argument("--crf", type=int, default=18)
     ap.add_argument("--preset", default="fast")
     ap.add_argument("--bitrate", default="12M", help="target bitrate for non-libx264 encoders")
-    ap.add_argument("--hwaccel", action="store_true", help="decode inputs with videotoolbox")
+    ap.add_argument("--hwaccel", nargs="?", const="videotoolbox", default=None, metavar="NAME",
+                    help="ffmpeg hardware decoder: videotoolbox (default when given alone; macOS), cuda, vaapi, ...")
     ap.add_argument("--dry-run", action="store_true", help="only report grouping, don't merge")
     ap.add_argument("--align-only", action="store_true",
                     help="compute and record the alignment in groups.json without rendering")

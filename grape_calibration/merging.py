@@ -176,11 +176,11 @@ def cut_clip(
     output: Path,
     start: float,
     length: float,
-    codec: str = "h264_videotoolbox",
+    codec: str = "libx264",
     crf: int = 18,
     preset: str = "fast",
     bitrate: str = "45M",
-    hwaccel: bool = False,
+    hwaccel: str | None = None,
     quiet: bool = False,
 ) -> None:
     """Write `output` = seconds [start, start+length) of `video`, at source
@@ -194,7 +194,7 @@ def cut_clip(
     if quiet:
         cmd += ["-v", "error", "-stats"]
     if hwaccel and codec != "copy":
-        cmd += ["-hwaccel", "videotoolbox"]
+        cmd += ["-hwaccel", hwaccel]  # e.g. videotoolbox (macOS), cuda, vaapi
     cmd += ["-ss", f"{start:.6f}", "-t", f"{length:.6f}", "-i", str(video.path),
             "-map", "0:v:0", "-map", "0:a:0?", "-c:a", "copy", "-c:v", codec]
     if codec.startswith("libx26"):
@@ -229,7 +229,7 @@ def merge_videos(
     crf: int = 18,
     preset: str = "fast",
     bitrate: str = "12M",
-    hwaccel: bool = False,
+    hwaccel: str | None = None,
     rows: list[list[int]] | None = None,
     quiet: bool = False,
 ) -> tuple[list[float], float, float]:
@@ -271,7 +271,7 @@ def merge_videos(
             + (f", lead-in {lead}, tail {tail}" if extent != "intersect" else "")
         )
         if hwaccel:
-            cmd += ["-hwaccel", "videotoolbox"]
+            cmd += ["-hwaccel", hwaccel]
         cmd += ["-ss", f"{ss:.6f}", "-t", f"{length:.6f}", "-i", str(v.path)]
         # Camera-name label in the top-left corner (drawn after tpad so it
         # also shows during the black lead-in/tail padding).

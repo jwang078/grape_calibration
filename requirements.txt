@@ -1,4 +1,8 @@
-# Python >= 3.9. System tools: ffmpeg + ffprobe on PATH (an ffmpeg with libx264 for
-# merged renders), and gopro_ros's ROS-free extractor for GPS (see README).
+# Python >= 3.9.
+# System tools: ffmpeg + ffprobe on PATH (a build with libx264 for merged renders;
+# hardware decode via --hwaccel videotoolbox|cuda|vaapi is optional but 3-5x faster),
+# and gopro_ros's ROS-free extractor for GPS (see README).
 numpy
-scipy
+scipy                    # audio alignment
+opencv-contrib-python    # ArUco detection (cv2.aruco) and tag layout inference
+matplotlib               # check_for_tags plots

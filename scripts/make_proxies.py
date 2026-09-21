@@ -10,7 +10,8 @@ mono AAC, keyframe every second (fast seeking) — ~1.3 Mbit/s — written to
 The viewer plays these by default and can switch to the originals. Clips are
 processed shortest-session-first (demo captures before long walkthroughs);
 existing proxies are skipped unless --overwrite. Hardware decode is used when
---hwaccel is given (videotoolbox; the big cost is decoding the HEVC source).
+--hwaccel is given (videotoolbox on macOS, cuda/vaapi on Linux; the big cost is
+decoding the HEVC source).
 
   python scripts/make_proxies.py /path/organized --hwaccel --workers 3
   python scripts/make_proxies.py /path/organized --tasks grasper cutter_rightsideup
@@ -29,12 +30,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from grape_calibration.config import FFMPEG
 
 
-def encode(clip: dict, out: Path, width: int, fps: float, crf: int, hwaccel: bool) -> str:
+def encode(clip: dict, out: Path, width: int, fps: float, crf: int, hwaccel) -> str:
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".part.mp4")
     cmd = [FFMPEG, "-y", "-v", "error"]
     if hwaccel:
-        cmd += ["-hwaccel", "videotoolbox"]
+        cmd += ["-hwaccel", hwaccel]
     cmd += ["-i", clip["source"], "-map", "0:v:0", "-map", "0:a:0?",
             "-vf", f"fps={fps},scale={width}:-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
             "-g", str(round(fps)), "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "1", "-b:a", "64k",
@@ -56,7 +57,8 @@ def main():
     ap.add_argument("--fps", type=float, default=30)
     ap.add_argument("--crf", type=int, default=26)
     ap.add_argument("--workers", type=int, default=3)
-    ap.add_argument("--hwaccel", action="store_true")
+    ap.add_argument("--hwaccel", nargs="?", const="videotoolbox", default=None, metavar="NAME",
+                    help="ffmpeg hardware decoder: videotoolbox (default when given alone; macOS), cuda, vaapi, ...")
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()
 

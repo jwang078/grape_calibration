@@ -17,7 +17,7 @@ group listing the slice paths.
 
 Examples:
   python scripts/split_spanning_recordings.py "/path/day 1"                 # what would be cut
-  python scripts/split_spanning_recordings.py "/path/day 1" --run --hwaccel
+  python scripts/split_spanning_recordings.py "/path/day 1" --run --hwaccel --codec h264_videotoolbox
   python scripts/split_spanning_recordings.py "/path/day 1" --run --codec copy   # keyframe cuts, no re-encode
 """
 
@@ -47,12 +47,14 @@ def main():
     ap.add_argument("--tol", type=float, default=DEFAULT_MATCH_TOL_S,
                     help="audio-alignment search window (s) around the metadata estimate")
     ap.add_argument("--audio_sr", type=int, default=16000)
-    ap.add_argument("--codec", default="h264_videotoolbox",
-                    help="video encoder for the slices, or 'copy' for keyframe-accurate stream copy")
+    ap.add_argument("--codec", default="libx264",
+                    help="video encoder for the slices (libx264; h264_videotoolbox / h264_nvenc are much faster), "
+                         "or 'copy' for keyframe-accurate stream copy")
     ap.add_argument("--crf", type=int, default=18)
     ap.add_argument("--preset", default="fast")
     ap.add_argument("--bitrate", default="45M", help="target bitrate for non-libx26x encoders")
-    ap.add_argument("--hwaccel", action="store_true", help="decode with videotoolbox")
+    ap.add_argument("--hwaccel", nargs="?", const="videotoolbox", default=None, metavar="NAME",
+                    help="ffmpeg hardware decoder: videotoolbox (default when given alone; macOS), cuda, vaapi, ...")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()

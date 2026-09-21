@@ -72,7 +72,8 @@ Options:
     --serve         Run the local "video opener" so report.html links open videos in QuickTime
     --port          Port for --serve (default 8765)
     --ffmpeg        Path to ffmpeg (default: the one next to this python, else on PATH)
-    --hwaccel       Decode with videotoolbox (macOS); the 2.7K HEVC decode is the bottleneck
+    --hwaccel [NAME] ffmpeg hardware decoder (videotoolbox when given alone; cuda, vaapi, ...);
+                    the 2.7K HEVC decode is the bottleneck
     --detections    Also write aruco_stats/detections.csv: one row per detected marker per
                     sampled frame (file, t_s, tag_id, normalized corners x0,y0..x3,y3,
                     side_px, stable = also seen in an adjacent sample), for overlays (the
@@ -186,7 +187,7 @@ def iter_frames_ffmpeg(path, info, scale, sample_fps, ffmpeg, threads, hwaccel=F
     vf = f"scale={w}:{h}" if sample_fps is None else f"fps={sample_fps},scale={w}:{h}"
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-threads", str(threads)]
     if hwaccel:
-        cmd += ["-hwaccel", "videotoolbox"]
+        cmd += ["-hwaccel", hwaccel]
     if sample_fps is None:
         cmd += ["-skip_frame", "nokey"]
     cmd += ["-i", str(path), "-vsync", "vfr", "-vf", vf, "-pix_fmt", "gray", "-f", "rawvideo", "-"]
@@ -731,7 +732,8 @@ def main():
     ap.add_argument("--serve", action="store_true")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--ffmpeg", default=None)
-    ap.add_argument("--hwaccel", action="store_true")
+    ap.add_argument("--hwaccel", nargs="?", const="videotoolbox", default=None, metavar="NAME",
+                    help="ffmpeg hardware decoder: videotoolbox (default when given alone; macOS), cuda, vaapi, ...")
     ap.add_argument("--detections", action="store_true")
     ap.add_argument("--detections-name", default="detections.csv")
     args = ap.parse_args()

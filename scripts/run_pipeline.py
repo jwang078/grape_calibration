@@ -66,7 +66,8 @@ def main():
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--codec", default="libx264", help="merge encoder (libx264, h264_videotoolbox, ...)")
     ap.add_argument("--crf", type=int, default=23)
-    ap.add_argument("--hwaccel", action="store_true", help="videotoolbox decode for merge/split/proxies")
+    ap.add_argument("--hwaccel", nargs="?", const="videotoolbox", default=None, metavar="NAME",
+                    help="ffmpeg hardware decoder for merge/split/proxies/tags: videotoolbox (given alone; macOS), cuda, vaapi")
     ap.add_argument("--workers", type=int, default=3, help="parallel proxy encodes")
     ap.add_argument("--timezone", help="local zone for page labels, e.g. America/Los_Angeles")
     ap.add_argument("--port", type=int, default=8765)
@@ -105,13 +106,13 @@ def main():
     if "merge" in stages:
         for task, day, d in experiments(org, args.tasks):
             print(f"\n=== merge {task}/{day}")
-            run(merge_cmd(d, day, ["--codec", args.codec, "--crf", args.crf] + (["--hwaccel"] if args.hwaccel else []) + ow))
+            run(merge_cmd(d, day, ["--codec", args.codec, "--crf", args.crf] + (["--hwaccel", args.hwaccel] if args.hwaccel else []) + ow))
     if "split" in stages:
         for task, day, d in experiments(org, args.tasks):
             if (d / "merged" / "groups.json").exists():
-                run([py, SCRIPTS / "split_spanning_recordings.py", d, "--run"] + (["--hwaccel"] if args.hwaccel else []) + ow)
+                run([py, SCRIPTS / "split_spanning_recordings.py", d, "--run"] + (["--hwaccel", args.hwaccel] if args.hwaccel else []) + ow)
     if "proxies" in stages:
-        run([py, SCRIPTS / "make_proxies.py", org, "--workers", args.workers] + (["--hwaccel"] if args.hwaccel else [])
+        run([py, SCRIPTS / "make_proxies.py", org, "--workers", args.workers] + (["--hwaccel", args.hwaccel] if args.hwaccel else [])
             + (["--tasks"] + args.tasks if args.tasks else []) + ow)
     if "tags" in stages:
         # Cameras that see the tags small (tripod views) are sampled denser so
@@ -122,7 +123,7 @@ def main():
             if dirs:
                 run([py, SCRIPTS / "check_for_tags.py", *dirs, "--no-recursive", "--detections", "--small-tags",
                      "--sample-fps", fps, "--workers", args.workers]
-                    + (["--hwaccel"] if args.hwaccel else []) + (["--force"] if args.overwrite else []))
+                    + (["--hwaccel", args.hwaccel] if args.hwaccel else []) + (["--force"] if args.overwrite else []))
         all_dirs = [p for _, p in cam_dirs]
         run([py, SCRIPTS / "tag_layout.py", "learn", *all_dirs, "--out", org / "tag_layout.json"])
         run([py, SCRIPTS / "tag_layout.py", "apply", *all_dirs, "--layout", org / "tag_layout.json"])

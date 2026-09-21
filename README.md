@@ -22,15 +22,27 @@ cd ../../grape_calibration
 
 # copy the raw day folders (see "Data layout") somewhere, then:
 python scripts/run_pipeline.py configs/grapes_field_2026-09.json --root /path/to/grapes \
-       --timezone America/Los_Angeles
-#   -> organizes, extracts GPS, computes per-group alignment, encodes viewer proxies
-#      (add --hwaccel on a Mac; ~2-3x realtime per worker), builds the overview pages
+       --timezone America/Los_Angeles --hwaccel cuda --workers 6
+#   -> organizes, extracts GPS, computes per-group alignment, encodes viewer proxies,
+#      detects ArUco tags (+ layout inference), builds the overview pages.
+#      --hwaccel: cuda / vaapi on Linux, videotoolbox (or just --hwaccel) on a Mac; omit
+#      for software decode. --workers = parallel encodes/detections (CPU cores / 2).
 python scripts/run_pipeline.py configs/grapes_field_2026-09.json --root /path/to/grapes --stages viewer
 #   -> http://127.0.0.1:8765/  (any browser with proxies; "original" source needs Safari)
 python scripts/run_pipeline.py configs/grapes_field_2026-09.json --root /path/to/grapes \
-       --stages merge split --tasks grasper --hwaccel
+       --stages merge split --tasks grasper --hwaccel cuda --codec h264_nvenc
 #   -> renders merged videos + cuts recordings that span several captures (slow, large)
 ```
+
+What to carry over from a machine that already ran the pipeline (everything else is
+regenerated): the raw day folders, `organized/group_tags.json` (tags/notes set in the
+viewer) and, optionally, `organized/tag_layout.json` and the raw folders' `aruco_stats/`
+to skip re-detection. Group relabels live in the config, so they come with the repo.
+
+Rough cost on an M1 Pro for the 5.8 h of footage here: organize + GPS 5 min, alignment
+20 min, proxies 70 min, tag detection 3 h (full-res; the tripod camera at 30 samples/s),
+merged renders ~1 h per hour of footage (libx264). A CUDA box with nvdec/nvenc is
+several times faster on the decode-bound stages.
 
 Set `FFMPEG` / `FFPROBE` env vars to pick specific ffmpeg binaries, `GOPRO_EXTRACTOR` to
 point at the extractor if it is not at `../gopro_ros/build_noros/gopro_to_asl_video`.
@@ -129,7 +141,9 @@ python scripts/organize_sessions.py configs/grapes_field_2026-09.json --root /pa
 python scripts/organize_sessions.py configs/grapes_field_2026-09.json --root /path/grapes --build  # symlink tree
 python scripts/extract_gps.py /path/grapes/organized
 python scripts/make_proxies.py /path/grapes/organized --hwaccel --workers 3
-python scripts/check_for_tags.py "/path/day 1/data from gopro B" ... --no-recursive --detections --hwaccel
+python scripts/check_for_tags.py "/path/day 1/data from gopro B" ... --no-recursive --detections --small-tags --hwaccel
+python scripts/tag_layout.py learn "/path/day 1" "/path/day 2" --out /path/grapes/organized/tag_layout.json
+python scripts/tag_layout.py apply "/path/day 1" "/path/day 2" --layout /path/grapes/organized/tag_layout.json
 python scripts/make_pages.py sessions /path/grapes/organized --timezone America/Los_Angeles
 python scripts/make_pages.py timeline "/path/day 1"
 python scripts/serve_group_viewer.py /path/grapes/organized
