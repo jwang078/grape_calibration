@@ -238,7 +238,7 @@ def detections_for(video: Path) -> dict:
                 for r in csv.DictReader(f):
                     by_file.setdefault(r["file"], []).append(
                         [float(r["t_s"]), int(r["tag_id"])] + [float(r[k]) for k in ("x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3")]
-                        + [int(r.get("stable", 1) or 1)])
+                        + [int(r.get("stable", 1) or 1), int(r.get("inferred", 0) or 0)])
             ts = sorted({d[0] for rows in by_file.values() for d in rows})
             step = min((b - a for a, b in zip(ts, ts[1:]) if b > a), default=0.1)
             entry = dict(mtime=det_path.stat().st_mtime, by_file=by_file, step=round(step, 4))

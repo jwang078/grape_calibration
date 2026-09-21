@@ -13,7 +13,9 @@ Stages, in order:
   split     cut recordings that span several captures into per-capture files
   proxies   small H.264 copies of every clip so the viewer plays in any browser
   tags      ArUco detection on every raw camera folder (check_for_tags.py
-            --detections): per-frame corners the viewer overlays on the video
+            --detections), then tag_layout.py learns the tag cube's rigid pair
+            layout from all decoded frames and places undecoded partners
+            (rows flagged inferred=1); the viewer overlays both
   pages     build sessions.html (all days + GPS map) and a timeline.html per
             task/day
   viewer    start the local sync viewer on organized/
@@ -121,6 +123,9 @@ def main():
                 run([py, SCRIPTS / "check_for_tags.py", *dirs, "--no-recursive", "--detections", "--small-tags",
                      "--sample-fps", fps, "--workers", args.workers]
                     + (["--hwaccel"] if args.hwaccel else []) + (["--force"] if args.overwrite else []))
+        all_dirs = [p for _, p in cam_dirs]
+        run([py, SCRIPTS / "tag_layout.py", "learn", *all_dirs, "--out", org / "tag_layout.json"])
+        run([py, SCRIPTS / "tag_layout.py", "apply", *all_dirs, "--layout", org / "tag_layout.json"])
     if "pages" in stages:
         tz = ["--timezone", args.timezone] if args.timezone else []
         run([py, SCRIPTS / "make_pages.py", "sessions", org] + tz)

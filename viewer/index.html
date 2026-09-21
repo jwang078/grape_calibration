@@ -90,6 +90,7 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
     <label>audio <select id="audio"></select></label>
     <label><input type="checkbox" id="tight" checked> tight sync</label>
     <label><input type="checkbox" id="tags" checked> ArUco tags <span id="tagcount" class="mono"></span></label>
+    <span class="k" style="font-size:12px;color:var(--ink3)">solid = decoded · dotted = placed from a decoded partner · dashed = held / one-off</span>
     <label>source <select id="source"><option value="proxy">proxy (640p, any browser)</option><option value="orig">original (2.7K HEVC)</option></select></label>
     <span id="hint"><kbd>space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> 0.5 s · <kbd>,</kbd>/<kbd>.</kbd> frame · <kbd>j</kbd>/<kbd>k</kbd> previous/next group · <kbd>[</kbd>/<kbd>]</kbd> previous/next day · <kbd>shift</kbd>-click a group to select a range for relabeling</span>
   </div>
@@ -321,18 +322,19 @@ function drawTags(v) {
     for (let j = i + 1; j < d.length && d[j][0] <= t + half; j++) if (d[j][1] === id && Math.abs(d[j][0] - t) < Math.abs(d[best][0] - t)) best = j;
     seen.add(id);
     const held = Math.abs(d[best][0] - t) > v.dets.step / 2 + 0.005;
-    const [, , X0, Y0, X1, Y1, X2, Y2, X3, Y3, ST] = d[best];
+    const [, , X0, Y0, X1, Y1, X2, Y2, X3, Y3, ST, INF] = d[best];
     const col = TAG_COLORS[id % TAG_COLORS.length];
     ctx.strokeStyle = col; ctx.fillStyle = col;
     ctx.globalAlpha = ST === 0 ? 0.35 : held ? 0.6 : 1;  // one-off detections faint, held ones dimmer
-    ctx.setLineDash(ST === 0 || held ? [4, 3] : []);
+    ctx.lineWidth = INF ? 1.5 : 2;
+    ctx.setLineDash(INF ? [2, 3] : ST === 0 || held ? [4, 3] : []);  // inferred from a decoded partner: dotted
     ctx.beginPath();
     ctx.moveTo(ox + X0 * fw, oy + Y0 * fh); ctx.lineTo(ox + X1 * fw, oy + Y1 * fh);
     ctx.lineTo(ox + X2 * fw, oy + Y2 * fh); ctx.lineTo(ox + X3 * fw, oy + Y3 * fh); ctx.closePath(); ctx.stroke();
     ctx.beginPath(); ctx.arc(ox + X0 * fw, oy + Y0 * fh, 3, 0, 7); ctx.fill();
     ctx.fillText(String(id), ox + Math.min(X0, X1, X2, X3) * fw, oy + Math.min(Y0, Y1, Y2, Y3) * fh - 2);
   }
-  ctx.globalAlpha = 1; ctx.setLineDash([]);
+  ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineWidth = 2;
 }
 $('tags').onchange = () => videos.forEach(drawTags);
 window.addEventListener('resize', () => videos.forEach(drawTags));

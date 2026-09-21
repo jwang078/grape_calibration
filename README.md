@@ -106,6 +106,8 @@ from `grape_calibration/config.py`) still works with `merge_experiment_videos.py
 - `scripts/check_for_tags.py` — scan folders of videos for ArUco tags; writes
   `aruco_stats/` (JSON + plots + `report.html`) into each folder; `--detections` adds
   `detections.csv` (per sampled frame: tag id + normalized corners) that the viewer overlays
+- `scripts/tag_layout.py` — learn the tag cube's rigid pair layout from decoded frames and
+  place undecoded partners (`inferred=1` rows in `detections.csv`)
 - `scripts/collect_data.py` — record Intel RealSense D455 streams into a session folder
 - `scripts/umi_plan_to_lerobot.py`, `scripts/visualize_eef_positions.py` — UMI plan tooling
 
@@ -149,6 +151,8 @@ Notes:
   `detections.csv` present it draws the ArUco corners on each camera (10 samples/s; 30/s
   for cameras listed in the config's `dense_tag_cameras`, where tags are small and motion
   blur causes brief misses — the overlay holds the nearest detection within 70 ms, dashed).
+  Tags that failed to decode but sit on the same rigid face as a decoded one are placed
+  from the learned layout (`tag_layout.py`, dotted in the viewer, `inferred=1` in the CSV).
   Started with `--config` (the pipeline's `viewer` stage does this), the task dropdown
   relabels the current group: per-file overrides go into the config's `labels`, the tree
   is rebuilt and both task/day folders are regrouped + realigned — so corrections are
