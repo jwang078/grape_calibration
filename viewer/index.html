@@ -31,9 +31,10 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0}
 #top{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;background:var(--panel)}
 #top h2{font-size:16px;margin:0;font-weight:600}
 #top .meta{color:var(--ink2);font-size:13px}
-#grid{flex:1;overflow:auto;padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:12px;align-content:start}
-.cell{background:#000;border-radius:4px;overflow:hidden;position:relative;aspect-ratio:4/3}
-.cell video{width:100%;height:100%;display:block;object-fit:contain;background:#000}
+#grid{flex:1;min-height:0;padding:12px 16px;display:grid;gap:10px;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));grid-template-rows:repeat(var(--rows,2),minmax(0,1fr))}
+#grid.empty{display:block;overflow:auto}
+.cell{background:#000;border-radius:4px;overflow:hidden;position:relative;min-height:0;min-width:0}
+.cell video{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:contain;background:#000}
 .cell canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .cell .lab{position:absolute;left:8px;top:6px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;font-size:13px;font-weight:500}
 .cell .drift{position:absolute;right:8px;top:6px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000;font-size:12px;font-variant-numeric:tabular-nums}
@@ -62,7 +63,7 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
 </aside>
 <main>
   <div id="top"><h2 id="title">Pick a group</h2><span class="meta" id="meta"></span></div>
-  <div id="grid"><div id="empty">Groups are listed by task and day on the left. Choosing one loads each camera's recording, seeked to the audio-aligned offset, and plays them locked together. <br><br>"proxy" plays the small H.264 copies (fast, any browser); "original" plays the 2.7K HEVC files, which only Safari decodes reliably. <span style="color:var(--warn)">~</span> marks groups with metadata-only (±1 s) alignment.</div></div>
+  <div id="grid" class="empty"><div id="empty">Groups are listed by task and day on the left. Choosing one loads each camera's recording, seeked to the audio-aligned offset, and plays them locked together. <br><br>"proxy" plays the small H.264 copies (fast, any browser); "original" plays the 2.7K HEVC files, which only Safari decodes reliably. <span style="color:var(--warn)">~</span> marks groups with metadata-only (±1 s) alignment.</div></div>
   <div id="bar">
     <button id="play" disabled>Play</button>
     <button id="back" title="step back one frame (,)">−1f</button>
@@ -136,7 +137,10 @@ function select(i) {
   const el = document.querySelector(`.grp[data-i="${i}"]`); if (el) { el.classList.add('sel'); el.scrollIntoView({block: 'nearest'}); }
   $('title').textContent = `${g.task.replace(/_/g, ' ')} · ${g.day} · group ${String(g.id).padStart(3, '0')}`;
   $('meta').textContent = `${g.start.replace('T', ' ').slice(0, 19)} · ${g.length.toFixed(2)} s common window · ${g.aligned ? 'audio-aligned' : 'metadata alignment only (±1 s)'}${g.note ? ' · ' + g.note : ''}`;
-  const grid = $('grid'); grid.innerHTML = '';
+  const grid = $('grid'); grid.innerHTML = ''; grid.classList.remove('empty');
+  const n = Object.keys(g.videos).length;
+  const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols);
+  grid.style.setProperty('--cols', cols); grid.style.setProperty('--rows', rows);
   videos = []; ready = 0;
   const audioSel = $('audio'); audioSel.innerHTML = '';
   const useProxy = $('source').value === 'proxy';
