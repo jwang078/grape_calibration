@@ -13,11 +13,22 @@ Safari (and sometimes Chrome) can decode.
 
   python scripts/serve_group_viewer.py /path/to/organized            # opens the browser
   python scripts/serve_group_viewer.py /path/to/organized --port 9000 --no-browser
+  python scripts/serve_group_viewer.py /path/to/organized --config configs/grapes_field_2026-09.json
+
+With --config the page can relabel a group: the task dropdown writes one
+per-file label override per member clip into the config's "labels", rebuilds
+the organized/ tree (organize_sessions.py --build) and re-runs grouping +
+alignment for the source and destination task/day folders, so the change is
+reproducible from the config and immediately reflected in the viewer.
 """
+
+from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
+import subprocess
 import threading
 import mimetypes
 import os
@@ -30,6 +41,9 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 VIEWER_HTML = Path(__file__).resolve().parents[1] / "viewer" / "index.html"
+SCRIPTS = Path(__file__).resolve().parent
+DEFAULT_TASKS = ["grasper", "cutter_rightsideup", "cutter_upsidedown", "walkthrough", "stray"]
+UNSYNCED_TASKS = {"walkthrough", "stray"}
 
 
 def scan_experiments(root: Path) -> list:
@@ -67,6 +81,63 @@ def scan_experiments(root: Path) -> list:
     return exps
 
 
+def known_tasks(root: Path, config: Path | None) -> list:
+    tasks = list(DEFAULT_TASKS)
+    tasks += [p.name for p in sorted(root.iterdir()) if p.is_dir() and p.name not in tasks and p.name != "proxies"]
+    if config and config.is_file():
+        tasks += [v for v in json.load(open(config)).get("labels", {}).values() if v not in tasks]
+    return tasks
+
+
+_relabel_lock = threading.Lock()
+
+
+def relabel(root: Path, config: Path, task: str, day: str, files: dict, new_task: str) -> dict:
+    """Move one capture group (files = {camera: filename}) to `new_task`:
+    per-file label overrides in the config, rebuild the tree, regroup +
+    realign the affected task/day folders. Returns a log of what ran."""
+    log = io.StringIO()
+    sessions = json.load(open(root / "sessions.json"))
+    session_of = {(c["day"], c["camera"], c["file"]): c["session"] for s in sessions for c in s["clips"]}
+    cfg = json.load(open(config))
+    labels = cfg.setdefault("labels", {})
+    for cam, name in files.items():
+        sid = session_of.get((day, cam, name))
+        if sid is None:
+            raise ValueError(f"{day}/{cam}/{name} is not in sessions.json")
+        key = f"{day}/{sid}/{cam}/{name}"
+        inherited = labels.get(f"{day}/{sid}/{cam}", labels.get(f"{day}/{sid}"))
+        if inherited == new_task:  # the session/camera override already says so
+            labels.pop(key, None)
+            print(f"label {key}: back to session label {new_task}", file=log)
+        else:
+            labels[key] = new_task
+            print(f"label {key} -> {new_task}", file=log)
+    tmp = config.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n")
+    tmp.replace(config)
+
+    py = sys.executable
+    data_root = root.parent
+    subprocess.run([py, str(SCRIPTS / "organize_sessions.py"), str(config), "--root", str(data_root), "--build"],
+                   check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print("rebuilt organized/ tree", file=log)
+    offsets = {}
+    for s in json.load(open(root / "sessions.json")):
+        offsets[s["day"]] = s["offsets"]
+    for t in dict.fromkeys([task, new_task]):
+        d = root / t / day
+        if t in UNSYNCED_TASKS or not d.is_dir():
+            continue
+        cmd = [py, str(SCRIPTS / "merge_experiment_videos.py"), str(d), "--align-only"]
+        if offsets.get(day):
+            cmd += ["--clock-offsets"] + [f"{c}={v}" for c, v in offsets[day].items()]
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        n = sum(1 for line in r.stdout.splitlines() if line.startswith("aligning group"))
+        print(f"regrouped {t}/{day}" + (f", aligned {n} new group(s)" if n else "") + ("" if r.returncode == 0 else f" (exit {r.returncode})"), file=log)
+    return dict(ok=True, log=log.getvalue())
+
+
 _det_cache: dict = {}
 _det_lock = threading.Lock()
 
@@ -96,6 +167,35 @@ def detections_for(video: Path) -> dict:
 
 class Handler(SimpleHTTPRequestHandler):
     root: Path = Path(".")
+    config: Path | None = None
+
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        if path != "/api/relabel":
+            return self.send_error(HTTPStatus.NOT_FOUND)
+        if self.config is None:
+            return self._send_json(dict(ok=False, error="server started without --config; relabeling disabled"), HTTPStatus.BAD_REQUEST)
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
+        new_task = str(body.get("new_task", "")).strip().replace(" ", "_")
+        if not new_task or "/" in new_task or new_task.startswith("."):
+            return self._send_json(dict(ok=False, error="bad task name"), HTTPStatus.BAD_REQUEST)
+        if not _relabel_lock.acquire(blocking=False):
+            return self._send_json(dict(ok=False, error="another relabel is still running"), HTTPStatus.CONFLICT)
+        try:
+            res = relabel(self.root, self.config, body["task"], body["day"], body["files"], new_task)
+        except Exception as e:  # report to the page rather than dropping the connection
+            res = dict(ok=False, error=f"{type(e).__name__}: {e}")
+        finally:
+            _relabel_lock.release()
+        self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _send_json(self, obj, status=HTTPStatus.OK):
+        body = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, fmt, *args):  # quieter: only non-200/206
         if args and str(args[1]) not in ("200", "206", "304"):
@@ -106,7 +206,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/":
             return self._send_bytes(VIEWER_HTML.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/experiments":
-            return self._send_bytes(json.dumps(scan_experiments(self.root)).encode(), "application/json")
+            payload = dict(experiments=scan_experiments(self.root), tasks=known_tasks(self.root, self.config),
+                           editable=self.config is not None)
+            return self._send_bytes(json.dumps(payload).encode(), "application/json")
         if path == "/api/detections":
             from urllib.parse import parse_qs
             q = parse_qs(urlsplit(self.path).query)
@@ -179,6 +281,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("organized", help="the organized/ folder (task/day/camera symlink tree)")
+    ap.add_argument("--config", type=Path, help="organize config; enables relabeling groups from the page")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
@@ -193,6 +296,11 @@ def main():
     if n_proxy < n:
         print("  run scripts/make_proxies.py for fast playback in any browser")
     Handler.root = root
+    if args.config:
+        Handler.config = args.config.expanduser().resolve()
+        if not Handler.config.is_file():
+            sys.exit(f"no such config: {Handler.config}")
+        print(f"relabeling enabled, writes to {Handler.config}")
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"serving {root}\n  {url}   (Ctrl-C to stop)")

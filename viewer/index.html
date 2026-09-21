@@ -31,6 +31,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0}
 #top{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;background:var(--panel)}
 #top h2{font-size:16px;margin:0;font-weight:600}
 #top .meta{color:var(--ink2);font-size:13px}
+#top label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2);margin-left:auto}
+#top select{font:inherit;padding:2px 6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+#status{font-size:13px;color:var(--ok)}#status.err{color:var(--warn)}
 #grid{flex:1;min-height:0;padding:12px 16px;display:grid;gap:10px;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));grid-template-rows:repeat(var(--rows,2),minmax(0,1fr))}
 #grid.empty{display:block;overflow:auto}
 .cell{background:#000;border-radius:4px;overflow:hidden;position:relative;min-height:0;min-width:0}
@@ -62,7 +65,7 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
   <div id="tree"></div>
 </aside>
 <main>
-  <div id="top"><h2 id="title">Pick a group</h2><span class="meta" id="meta"></span></div>
+  <div id="top"><h2 id="title">Pick a group</h2><span class="meta" id="meta"></span><label id="tasklabel" hidden>task <select id="task"></select></label><span id="status"></span></div>
   <div id="grid" class="empty"><div id="empty">Groups are listed by task and day on the left. Choosing one loads each camera's recording, seeked to the audio-aligned offset, and plays them locked together. <br><br>"proxy" plays the small H.264 copies (fast, any browser); "original" plays the 2.7K HEVC files, which only Safari decodes reliably. <span style="color:var(--warn)">~</span> marks groups with metadata-only (±1 s) alignment.</div></div>
   <div id="bar">
     <button id="play" disabled>Play</button>
@@ -83,17 +86,53 @@ kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:
 const $ = id => document.getElementById(id);
 const fmtT = iso => { const d = new Date(iso); return d.toLocaleTimeString('en-US', {hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'}); };
 let FRAME = 1 / 30;  // proxies are 30 fps; originals 59.94
-let EXPS = [], flat = [], cur = -1, videos = [], master = null, raf = 0, playing = false, ready = 0;
+let EXPS = [], TASKS = [], EDITABLE = false, flat = [], cur = -1, videos = [], master = null, raf = 0, playing = false, ready = 0;
 
 // ---------- sidebar ----------
-async function load() {
-  EXPS = await (await fetch('/api/experiments')).json();
+async function load(goto) {
+  const data = await (await fetch('/api/experiments')).json();
+  EXPS = data.experiments; TASKS = data.tasks; EDITABLE = data.editable;
   flat = [];
   for (const e of EXPS) for (const g of e.groups) flat.push({...g, task: e.task, day: e.day});
   render();
+  $('tasklabel').hidden = !EDITABLE;
+  if (goto) {  // relocate a group by its member files after a relabel
+    const i = flat.findIndex(g => g.task === goto.task && g.day === goto.day &&
+      Object.entries(goto.files).every(([c, f]) => g.videos[c] && g.videos[c].file === f));
+    if (i >= 0) { select(i); return; }
+  }
   const h = location.hash.match(/^#(\w+)\/(\w+)\/(\d+)$/);
   if (h) { const i = flat.findIndex(g => g.task === h[1] && g.day === h[2] && g.id === +h[3]); if (i >= 0) select(i); }
 }
+function fillTaskSelect(current) {
+  const sel = $('task'); sel.innerHTML = '';
+  for (const t of TASKS) { const o = document.createElement('option'); o.value = t; o.textContent = t.replace(/_/g, ' '); sel.appendChild(o); }
+  const o = document.createElement('option'); o.value = '__new__'; o.textContent = 'new label…'; sel.appendChild(o);
+  sel.value = current;
+}
+$('task').addEventListener('change', async () => {
+  const g = flat[cur]; if (!g) return;
+  let t = $('task').value;
+  if (t === '__new__') { t = (prompt('New task label (folder name, e.g. cutter_sideways):') || '').trim().replace(/\s+/g, '_'); if (!t) { fillTaskSelect(g.task); return; } }
+  if (t === g.task) return;
+  const files = Object.fromEntries(Object.entries(g.videos).map(([c, v]) => [c, v.file]));
+  const shared = Object.entries(files).filter(([c, f]) => flat.some(o => o !== g && o.task === g.task && o.day === g.day && o.videos[c] && o.videos[c].file === f)).map(([c, f]) => `${c}/${f}`);
+  const msg = `Move group ${String(g.id).padStart(3, '0')} (${g.day}) from "${g.task}" to "${t}"?\n\nFiles: ${Object.entries(files).map(([c, f]) => c + '/' + f).join(', ')}` +
+    (shared.length ? `\n\nWARNING: ${shared.join(', ')} also belong(s) to other groups (a recording that ran through several captures); the whole file moves with it.` : '') +
+    `\n\nThis writes per-file overrides to the config, rebuilds organized/ and regroups both task folders (10–60 s).`;
+  if (!confirm(msg)) { fillTaskSelect(g.task); return; }
+  stop();
+  const st = $('status'); st.className = ''; st.textContent = 'relabeling… (rebuilding tree, regrouping)'; $('task').disabled = true;
+  try {
+    const r = await fetch('/api/relabel', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({task: g.task, day: g.day, files, new_task: t})});
+    const res = await r.json();
+    if (!res.ok) throw new Error(res.error || 'failed');
+    st.textContent = 'moved → ' + t;
+    await load({task: t, day: g.day, files});
+    if (!flat[cur] || flat[cur].task !== t) st.textContent = `moved → ${t} (not listed: ${t} is not a synced task)`;
+  } catch (e) { st.className = 'err'; st.textContent = 'relabel failed: ' + e.message; fillTaskSelect(g.task); }
+  finally { $('task').disabled = false; setTimeout(() => { if (!st.classList.contains('err')) st.textContent = ''; }, 8000); }
+});
 function render() {
   const q = $('filter').value.trim().toLowerCase();
   const tree = $('tree'); tree.innerHTML = '';
@@ -136,6 +175,7 @@ function select(i) {
   document.querySelectorAll('.grp.sel').forEach(e => e.classList.remove('sel'));
   const el = document.querySelector(`.grp[data-i="${i}"]`); if (el) { el.classList.add('sel'); el.scrollIntoView({block: 'nearest'}); }
   $('title').textContent = `${g.task.replace(/_/g, ' ')} · ${g.day} · group ${String(g.id).padStart(3, '0')}`;
+  if (EDITABLE) fillTaskSelect(g.task);
   $('meta').textContent = `${g.start.replace('T', ' ').slice(0, 19)} · ${g.length.toFixed(2)} s common window · ${g.aligned ? 'audio-aligned' : 'metadata alignment only (±1 s)'}${g.note ? ' · ' + g.note : ''}`;
   const grid = $('grid'); grid.innerHTML = ''; grid.classList.remove('empty');
   const n = Object.keys(g.videos).length;

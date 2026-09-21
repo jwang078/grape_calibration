@@ -146,3 +146,8 @@ Notes:
 - The sync viewer plays the proxies by default (works in Firefox/Chrome/Safari); the
   "original" source plays the 2.7K HEVC files, which only Safari decodes reliably. With
   `detections.csv` present it draws the ArUco corners (10 samples/s) on each camera.
+  Started with `--config` (the pipeline's `viewer` stage does this), the task dropdown
+  relabels the current group: per-file overrides go into the config's `labels`, the tree
+  is rebuilt and both task/day folders are regrouped + realigned — so corrections are
+  reproducible and show up in the viewer right away. A recording that ran through several
+  captures moves as a whole file (the page warns).

@@ -122,7 +122,7 @@ def main():
             if (d / "merged" / "groups.json").exists():
                 run([py, SCRIPTS / "make_pages.py", "timeline", d, "--title", f"{task} {day} capture timeline"] + tz)
     if "viewer" in stages:
-        run([py, SCRIPTS / "serve_group_viewer.py", org, "--port", args.port])
+        run([py, SCRIPTS / "serve_group_viewer.py", org, "--port", args.port, "--config", cfg_path])
 
 
 if __name__ == "__main__":
